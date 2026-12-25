@@ -1,0 +1,226 @@
+import * as THREE from 'three';
+import { crearAbeja } from './abeja.js';
+import { crearPrado } from './prado.js';
+import { crearCamino } from './camino.js';
+import { crearSonido } from './sonido.js';
+
+// Abeja en apuros V0: vuelo sobre raíles en WebXR (Quest 3) con fallback
+// de escritorio. Rig de vuelo -> cámara del visor dentro (mirada libre).
+
+const overlay = document.getElementById('overlay');
+const estado = document.getElementById('estado');
+const hud = document.getElementById('hud');
+const btnVr = document.getElementById('btn-vr');
+const btnEscritorio = document.getElementById('btn-escritorio');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.xr.enabled = true;
+document.getElementById('app').appendChild(renderer.domElement);
+
+const escena = new THREE.Scene();
+escena.fog = new THREE.Fog(0xf2a56b, 55, 240); // niebla cálida de atardecer
+
+const camara = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 600);
+
+// Rig: sigue el camino; la cámara (visor) va dentro con mirada libre.
+const rig = new THREE.Group();
+rig.add(camara);
+escena.add(rig);
+// En VR la cámara nace en el origen del rig a altura de ojos; el jugador va
+// sentado sobre la abeja, así que bajamos el punto de vista al lomo.
+camara.position.set(0, 0.55, 0.35);
+
+const prado = crearPrado();
+escena.add(prado.grupo);
+const camino = crearCamino();
+const sonido = crearSonido();
+
+// Abeja bajo el jugador, fija respecto al rig (referencia anti-mareo).
+const abeja = crearAbeja();
+abeja.grupo.position.set(0, -0.55, -0.15);
+abeja.grupo.scale.setScalar(1.15);
+rig.add(abeja.grupo);
+
+// --- Viñeta anti-mareo: plano con textura radial pegado a la cámara ---
+function texturaVineta() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(128, 128, 70, 128, 128, 150);
+  grad.addColorStop(0, 'rgba(10,5,18,0)');
+  grad.addColorStop(1, 'rgba(10,5,18,0.92)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(c);
+}
+const vineta = new THREE.Mesh(
+  new THREE.PlaneGeometry(2.4, 2.4),
+  new THREE.MeshBasicMaterial({
+    map: texturaVineta(), transparent: true, opacity: 0,
+    depthTest: false, depthWrite: false,
+  })
+);
+vineta.position.z = -0.6;
+vineta.renderOrder = 999;
+camara.add(vineta);
+
+// --- Cartel flotante de bienvenida / vuelta completa (canvas -> textura) ---
+function crearCartel() {
+  const c = document.createElement('canvas');
+  c.width = 1024; c.height = 320;
+  const textura = new THREE.CanvasTexture(c);
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.4, 1.06),
+    new THREE.MeshBasicMaterial({ map: textura, transparent: true, depthWrite: false })
+  );
+  mesh.visible = false;
+  let temporizador = 0;
+  function mostrar(titulo, subtitulo, segundos = 4) {
+    const g = c.getContext('2d');
+    g.clearRect(0, 0, 1024, 320);
+    g.fillStyle = 'rgba(26,16,38,0.72)';
+    g.beginPath(); g.roundRect(12, 12, 1000, 296, 42); g.fill();
+    g.strokeStyle = 'rgba(255,210,63,0.8)'; g.lineWidth = 5; g.stroke();
+    g.textAlign = 'center';
+    g.fillStyle = '#ffd23f';
+    g.font = 'bold 92px Georgia, serif';
+    g.fillText(titulo, 512, 140);
+    g.fillStyle = '#f4ead5';
+    g.font = '52px Georgia, serif';
+    g.fillText(subtitulo, 512, 232);
+    textura.needsUpdate = true;
+    mesh.visible = true;
+    temporizador = segundos;
+  }
+  function actualizar(dt) {
+    if (temporizador > 0) {
+      temporizador -= dt;
+      if (temporizador <= 0) mesh.visible = false;
+    }
+  }
+  return { mesh, mostrar, actualizar };
+}
+const cartel = crearCartel();
+cartel.mesh.position.set(0, 1.15, -3.2);
+rig.add(cartel.mesh);
+
+// --- Estado del vuelo ---
+let volando = false;
+let distancia = 0; // metros recorridos sobre la curva
+let vueltas = 0;
+let tiempo = 0;
+
+function empezarVuelo() {
+  if (volando) return;
+  volando = true;
+  overlay.classList.add('oculto');
+  sonido.asegurar();
+  sonido.ambiente();
+  sonido.zumbido(4, 12); // zumbido de despegue
+  cartel.mostrar('🐝 Abeja en apuros', 'Mira alrededor · disfruta del vuelo', 4.5);
+  hud.textContent = '🐝 Vuelta 1 · mira alrededor';
+  hud.classList.add('visible');
+}
+
+// --- WebXR ---
+let xrSoportado = false;
+if (navigator.xr) {
+  navigator.xr.isSessionSupported('immersive-vr').then((ok) => {
+    xrSoportado = ok;
+    estado.textContent = ok
+      ? 'WebXR listo: pulsa «Entrar en VR».'
+      : 'Este navegador no ofrece VR inmersiva; prueba en pantalla.';
+    btnVr.disabled = !ok;
+  }).catch(() => {
+    estado.textContent = 'WebXR no disponible; prueba en pantalla.';
+    btnVr.disabled = true;
+  });
+} else {
+  estado.textContent = 'WebXR no disponible en este navegador; prueba en pantalla.';
+  btnVr.disabled = true;
+}
+
+btnVr.addEventListener('click', async () => {
+  if (!xrSoportado) return;
+  try {
+    const sesion = await navigator.xr.requestSession('immersive-vr', {
+      optionalFeatures: ['local-floor', 'bounded-floor'],
+    });
+    await renderer.xr.setSession(sesion);
+    empezarVuelo();
+    sesion.addEventListener('end', () => {
+      overlay.classList.remove('oculto');
+      hud.classList.remove('visible');
+    });
+  } catch (err) {
+    estado.textContent = 'No se pudo iniciar VR: ' + err.message;
+  }
+});
+
+// --- Fallback escritorio: arrastrar para mirar ---
+let mirando = false, ultimoX = 0, ultimoY = 0, yaw = 0, pitch = 0;
+btnEscritorio.addEventListener('click', empezarVuelo);
+renderer.domElement.addEventListener('pointerdown', (ev) => {
+  mirando = true; ultimoX = ev.clientX; ultimoY = ev.clientY;
+});
+window.addEventListener('pointerup', () => { mirando = false; });
+window.addEventListener('pointermove', (ev) => {
+  if (!mirando || renderer.xr.isPresenting) return;
+  yaw -= (ev.clientX - ultimoX) * 0.0035;
+  pitch = THREE.MathUtils.clamp(pitch - (ev.clientY - ultimoY) * 0.0035, -1.2, 1.2);
+  ultimoX = ev.clientX; ultimoY = ev.clientY;
+});
+
+window.addEventListener('resize', () => {
+  camara.aspect = window.innerWidth / window.innerHeight;
+  camara.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// --- Bucle principal ---
+const reloj = new THREE.Clock();
+let vinetaObjetivo = 0;
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(reloj.getDelta(), 0.05);
+  tiempo += dt;
+  prado.animar(tiempo);
+
+  if (volando) {
+    const u = (distancia / camino.longitud) % 1;
+    const velocidad = camino.velocidadEn(u);
+    distancia += velocidad * dt;
+    const uNuevo = (distancia / camino.longitud) % 1;
+    if (uNuevo < u) { // vuelta completada = checkpoint
+      vueltas++;
+      sonido.campana();
+      sonido.zumbido(3, velocidad);
+      cartel.mostrar('🏁 ¡Vuelta ' + vueltas + ' completada!', 'Sigue disfrutando del vuelo', 3.5);
+      hud.textContent = '🐝 Vuelta ' + (vueltas + 1) + ' · mira alrededor';
+    }
+    const pose = camino.poseEn(uNuevo, dt);
+    rig.position.copy(pose.posicion);
+    rig.quaternion.copy(pose.cuaternion);
+    abeja.animar(dt, velocidad);
+    // Viñeta según intensidad de la maniobra.
+    vinetaObjetivo = camino.intensidadEn(uNuevo) * 0.55;
+    cartel.actualizar(dt);
+  } else {
+    // Antes de volar: la abeja espera en el punto de salida.
+    const pose = camino.poseEn(0, dt);
+    rig.position.copy(pose.posicion);
+    rig.quaternion.copy(pose.cuaternion);
+    abeja.animar(dt, 4);
+  }
+
+  vineta.material.opacity += (vinetaObjetivo - vineta.material.opacity) * Math.min(1, dt * 3.5);
+
+  if (!renderer.xr.isPresenting) {
+    camara.rotation.order = 'YXZ';
+    camara.rotation.y = yaw;
+    camara.rotation.x = pitch;
+  }
+  renderer.render(escena, camara);
+});
