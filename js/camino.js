@@ -144,18 +144,24 @@ function remuestrear(puntos, M) {
 // looping a su entrada) + el círculo vertical del looping cerrando el
 // circuito. Sin CatmullRom cerrado: la forma es la coreografiada y el
 // suavizado gaussiano posterior redondea las uniones.
-function puntosDelRecorrido() {
+function puntosDelRecorrido(control, loop) {
   const curva = new THREE.CatmullRomCurve3(
-    CONTROL.map(([x, y, z]) => new THREE.Vector3(x, y, z)), false, 'centripetal');
+    control.map(([x, y, z]) => new THREE.Vector3(x, y, z)), false, 'centripetal');
   const puntos = curva.getSpacedPoints(2400);
-  // Recta de aproximación al looping y círculo completo en el plano YZ,
-  // entrada por abajo avanzando a +Z, sin duplicar el cierre.
-  puntos.push(new THREE.Vector3(LOOP.x, LOOP.y, LOOP.z - LOOP.r));
+  if (!loop) return puntos;
+  // Recta de aproximación al looping y círculo vertical completo en la
+  // dirección de vuelo (dirX, dirZ), entrada por abajo, sin duplicar
+  // el cierre. El control empieza justo después del looping y termina
+  // justo antes de su entrada.
+  const dirX = loop.dirX ?? 0, dirZ = loop.dirZ ?? 1;
+  puntos.push(new THREE.Vector3(loop.x - dirX * loop.r, loop.y, loop.z - dirZ * loop.r));
   const N_LOOP = 96;
   for (let i = 1; i < N_LOOP; i++) {
     const th = (i / N_LOOP) * Math.PI * 2;
     puntos.push(new THREE.Vector3(
-      LOOP.x, LOOP.y + LOOP.r * (1 - Math.cos(th)), LOOP.z + LOOP.r * Math.sin(th)));
+      loop.x + dirX * loop.r * Math.sin(th),
+      loop.y + loop.r * (1 - Math.cos(th)),
+      loop.z + dirZ * loop.r * Math.sin(th)));
   }
   return puntos;
 }
@@ -210,11 +216,23 @@ function catmullEscalar(valores, i, f) {
     (-p0 + 3 * p1 - 3 * p2 + p3) * f3);
 }
 
-export function crearCamino() {
-  const { x: loopX, y: loopY, z: loopZ, r: loopR } = LOOP;
+// config opcional para otros mundos: { control, loop, tonel, hitos,
+// velocidadBase, velocidadMin, velocidadMax, zonasLentas: [{x,z,radio,
+// velocidad}] }. Sin config, el viaje del prado de siempre.
+export function crearCamino(config = {}) {
+  const control = config.control || CONTROL;
+  const loop = config.loop === undefined ? LOOP : config.loop;
+  const tonelCfg = config.tonel === undefined ? TONEL : config.tonel;
+  const hitosCfg = config.hitos || HITOS;
+  const velBase = config.velocidadBase ?? 13.4;
+  const velMin = config.velocidadMin ?? 6.5;
+  const velMax = config.velocidadMax ?? 14.5;
+  const zonasLentas = config.zonasLentas || [];
+  const loopX = loop ? loop.x : 1e9, loopY = loop ? loop.y : 0;
+  const loopZ = loop ? loop.z : 1e9, loopR = loop ? loop.r : 0;
 
   // --- Muestreo por arco + suavizado gaussiano de posiciones (σ=9 m) ---
-  let { puntos: pos, longitud } = remuestrear(puntosDelRecorrido(), MUESTRAS);
+  let { puntos: pos, longitud } = remuestrear(puntosDelRecorrido(control, loop), MUESTRAS);
   pos = suavizarVectores(pos, 8 / (longitud / MUESTRAS));
   ({ puntos: pos, longitud } = remuestrear(pos, MUESTRAS));
   const ds = longitud / MUESTRAS;
@@ -249,8 +267,8 @@ export function crearCamino() {
     derecha.normalize();
     const arribaRef = new THREE.Vector3().crossVectors(derecha, tan[i]);
     kappaVert[i] = dT[i].dot(arribaRef);
-    mascaraLoopBruta[i] =
-      Math.abs(pos[i].x - loopX) < 7 && Math.abs(pos[i].z - loopZ) < loopR + 9 &&
+    mascaraLoopBruta[i] = loop &&
+      Math.hypot(pos[i].x - loopX, pos[i].z - loopZ) < loopR + 9 &&
       pos[i].y >= loopY - 1 ? 1 : 0;
   }
   // Máscara del looping suavizada (σ=9 m): los límites cambian gradualmente.
@@ -259,13 +277,20 @@ export function crearCamino() {
   // --- Velocidad: base agradable + límites físicos estrictos ---
   let velocidad = new Float32Array(MUESTRAS);
   for (let i = 0; i < MUESTRAS; i++) {
-    const porPendiente = 13.4 - tan[i].y * 4; // picado acelera un poco
+    const porPendiente = velBase - tan[i].y * 4; // picado acelera un poco
     const limYaw = YAW_MAX / Math.max(0.002, Math.abs(kappaLat[i]));
     const pitchLim = PITCH_MAX + (PITCH_LOOP - PITCH_MAX) * mascaraLoop[i];
     const limPitch = pitchLim / Math.max(0.002, Math.abs(kappaVert[i]));
     const limLat = Math.sqrt(ACEL_LATERAL_MAX / Math.max(0.002, Math.abs(kappaLat[i])));
-    velocidad[i] = THREE.MathUtils.clamp(
-      Math.min(porPendiente, limYaw, limPitch, limLat), 6.5, 14.5);
+    let v = Math.min(porPendiente, limYaw, limPitch, limLat);
+    // Zonas lentas coreografiadas (ventana del castillo, gruta...):
+    // techo de velocidad que entra y sale con la gaussiana posterior.
+    for (const z of zonasLentas) {
+      const d = Math.hypot(pos[i].x - z.x, pos[i].z - z.z);
+      if (d < z.radio) v = Math.min(v, z.velocidad +
+        (velBase - z.velocidad) * (d / z.radio) ** 2);
+    }
+    velocidad[i] = THREE.MathUtils.clamp(v, velMin, velMax);
   }
   velocidad = suavizarEscalar(velocidad, 7 / ds);
   // Aceleración longitudinal REAL: dv <= a·dt = a·ds/v, pasadas ida/vuelta.
@@ -310,7 +335,7 @@ export function crearCamino() {
   // los cuaterniones quedan continuos y el squad C1 no se entera.
   let iTonel = 0, mejorDTonel = Infinity;
   for (let i = 0; i < MUESTRAS; i++) {
-    const d = (pos[i].x - TONEL.x) ** 2 + (pos[i].z - TONEL.z) ** 2;
+    const d = tonelCfg ? (pos[i].x - tonelCfg.x) ** 2 + (pos[i].z - tonelCfg.z) ** 2 : Infinity;
     if (d < mejorDTonel) { mejorDTonel = d; iTonel = i; }
   }
   const tonelPerfil = new Float32Array(MUESTRAS); // 0..1 dentro, 0 fuera
@@ -321,12 +346,12 @@ export function crearCamino() {
     if (di > MUESTRAS / 2) di -= MUESTRAS;
     if (di < -MUESTRAS / 2) di += MUESTRAS;
     const d = di * ds;
-    if (Math.abs(d) < TONEL.largo / 2) {
-      const f = (d + TONEL.largo / 2) / TONEL.largo;
+    if (tonelCfg && Math.abs(d) < tonelCfg.largo / 2) {
+      const f = (d + tonelCfg.largo / 2) / tonelCfg.largo;
       tonelPerfil[i] = f * f * (3 - 2 * f); // smoothstep
       tonelDeriv[i] = 4 * f * (1 - f); // 6f(1-f) / 1,5
     }
-    rollTotal[i] = rollFinal[i] + TONEL.sentido * Math.PI * 2 * tonelPerfil[i];
+    rollTotal[i] = rollFinal[i] + (tonelCfg ? tonelCfg.sentido : 1) * Math.PI * 2 * tonelPerfil[i];
   }
 
   // --- Marcos por transporte paralelo (sin torsión innecesaria) ---
@@ -418,8 +443,8 @@ export function crearCamino() {
     let d = (((u % 1) + 1) % 1) * longitud - iTonel * ds;
     if (d > longitud / 2) d -= longitud;
     if (d < -longitud / 2) d += longitud;
-    if (Math.abs(d) >= TONEL.largo / 2) return 0;
-    const f = (d + TONEL.largo / 2) / TONEL.largo;
+    if (!tonelCfg || Math.abs(d) >= tonelCfg.largo / 2) return 0;
+    const f = (d + tonelCfg.largo / 2) / tonelCfg.largo;
     return f * f * (3 - 2 * f);
   }
 
@@ -447,7 +472,7 @@ export function crearCamino() {
 
   // Posición (u) de cada hito sobre el circuito y punto de salida junto
   // a la casa del prado, para empezar el viaje desde ahí.
-  const hitos = HITOS.map((h) => {
+  const hitos = hitosCfg.map((h) => {
     let mejor = 0, mejorD = Infinity;
     for (let i = 0; i < MUESTRAS; i++) {
       const d = (pos[i].x - h.rutaX) ** 2 + (pos[i].z - h.rutaZ) ** 2;
@@ -457,8 +482,12 @@ export function crearCamino() {
   });
   const inicioU = hitos[0].u;
 
+  const ruta = [];
+  for (let i = 0; i < MUESTRAS; i += 24) {
+    ruta.push({ x: pos[i].x, y: pos[i].y, z: pos[i].z });
+  }
   return {
-    longitud, velocidadEn, poseEn, intensidadEn, hitos, inicioU,
-    tonel: { u: iTonel / MUESTRAS, largo: TONEL.largo },
+    longitud, velocidadEn, poseEn, intensidadEn, hitos, inicioU, ruta,
+    tonel: tonelCfg ? { u: iTonel / MUESTRAS, largo: tonelCfg.largo } : null,
   };
 }

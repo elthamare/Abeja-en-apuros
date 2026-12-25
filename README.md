@@ -1,10 +1,40 @@
 # Abeja en apuros 🐝
 
 Juego VR para Meta Quest 3: vuelo sobre raíles montado en una abeja, a escala
-de insecto. Disfruta del vuelo y, en versiones siguientes, dispara flechas de
-colores a los bichos de cada bioma.
+de insecto. Tres mundos de ~3 minutos con dianas de pintura rosa/cian,
+puntuación independiente por mundo y total acumulado al final:
+**1) el prado al atardecer, 2) el castillo al anochecer, 3) la nieve
+al amanecer**. En la portada se puede elegir mundo para probarlo
+directamente; al terminar cada uno, Repetir o Continuar al siguiente.
 
-## Estado: zona base con dianas de pintura y puntuación
+## Mundo 2: el castillo al anochecer (`js/mundo-castillo.js`)
+
+Salida al sur con looping sobre el camino, picado al foso, rodeo amplio
+de las murallas, **entrada por la ventana oeste** (ralentiza, marco
+luminoso), **sala de armaduras** con estandartes, chimenea, antorchas
+y gato, **espiral interior de la torre** (1,5 vueltas, r=17, lenta),
+salida entre **gárgolas** que te miran, tonel bajando por el este y
+regreso. Cuervos en las almenas, búho en la torre, murciélagos en la
+sala, luna y estrellas, música nocturna grave con campana lejana al
+pasar hitos. Dianas en escudos, estandartes y gárgolas; móviles: el
+estandarte oeste, el de la sala y la del cuervo mensajero.
+Auditoría: 2.055 m, 201 s, yaw máx. 19,5 °/s, pitch 39 °/s (looping),
+roll 33,1°, sin saltos.
+
+## Mundo 3: la nieve al amanecer (`js/mundo-nieve.js`)
+
+Descenso en eslalon suave por la **pista** entre pinos nevados y
+**telesilla** en movimiento, tonel sobre la pista, **gruta de hielo**
+con cristales emisivos y estalactitas, **valle** con looping, regreso
+subiendo por la **montaña** entre pinos junto a la **cabaña** con humo.
+Zorro blanco que cruza la pista, búho nival, ciervos pastando,
+ardillas, copos cayendo, nieve azul/rosa con destellos y música
+luminosa de mañana. Dianas en señales, cristales y muñecos; móviles:
+las dos del telesilla, la estalactita y la del muñeco del regreso.
+Auditoría: 2.272 m, 204 s, yaw máx. 24,8 °/s (giro del valle a baja
+velocidad), pitch 39,7 °/s (looping), roll 29,7°, sin saltos.
+
+## Mundo 1: zona base con dianas de pintura y puntuación
 
 La zona del prado es la base de todos los biomas siguientes, así que esta
 versión la deja completa y viva:

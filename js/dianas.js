@@ -151,16 +151,23 @@ function cilindroEntre(desde, hasta, radio, material) {
 }
 
 // Punto de ruta más cercano (para orientar la cara hacia el vuelo).
-function puntoRutaCercano(x, z) {
-  let mejor = RUTA[0], mejorD = Infinity;
-  for (const p of RUTA) {
+function puntoRutaCercano(x, z, ruta = RUTA) {
+  let mejor = ruta[0], mejorD = Infinity;
+  for (const p of ruta) {
     const d = (p.x - x) ** 2 + (p.z - z) ** 2;
     if (d < mejorD) { mejorD = d; mejor = p; }
   }
   return mejor;
 }
 
-export function crearDianas() {
+// zonasDef/opciones para otros mundos: { ruta, alturaSuelo }.
+// Diana móvil: def.movil = { tipo:'vaiven', eje:[x,y,z], amplitud,
+// periodo, fase } | { tipo:'trayecto', desde:[...], hasta:[...],
+// periodo, fase } (ida y vuelta suave). def.mira=[x,y,z] orienta la
+// cara a ese punto; def.soporte puede ser { tipo:'ninguno' }.
+export function crearDianas(zonasDef = ZONAS, opciones = {}) {
+  const ruta = opciones.ruta || RUTA;
+  const altura = opciones.alturaSuelo || alturaSuelo;
   const grupo = new THREE.Group();
   const texRosa = texturaDiana(COLOR_ROSA);
   const texCian = texturaDiana(COLOR_CIAN);
@@ -171,11 +178,11 @@ export function crearDianas() {
   const matBoya = new THREE.MeshStandardMaterial({ color: 0xd64545, roughness: 0.6 });
 
   const dianas = [];
-  const resumenZonas = ZONAS.map(({ zona, dianas: defs }) => ({
+  const resumenZonas = zonasDef.map(({ zona, dianas: defs }) => ({
     zona, acertadas: 0, total: defs.length, puntos: 0,
   }));
 
-  ZONAS.forEach(({ zona, dianas: defs }, indiceZona) => {
+  zonasDef.forEach(({ zona, dianas: defs }, indiceZona) => {
     defs.forEach((def, indiceDiana) => {
       const esRosa = def.color === 'rosa';
       const color = esRosa ? COLOR_ROSA : COLOR_CIAN;
@@ -185,12 +192,17 @@ export function crearDianas() {
       const radioImpacto = THREE.MathUtils.clamp(radio + 0.65, 2.6, 3.4);
 
       // Orientación: cara (+Z local) hacia el punto de ruta más cercano.
-      const cerca = puntoRutaCercano(centro.x, centro.z);
-      const normalBase = new THREE.Vector3(cerca.x - centro.x, 0, cerca.z - centro.z)
-        .normalize();
+      const cerca = def.mira
+        ? { x: def.mira[0], z: def.mira[2] }
+        : puntoRutaCercano(centro.x, centro.z, ruta);
+      const normalBase = new THREE.Vector3(cerca.x - centro.x, 0, cerca.z - centro.z);
+      if (normalBase.lengthSq() < 0.01) normalBase.set(0, 0, 1);
+      normalBase.normalize();
 
       // --- Soporte (fijo en el mundo; queda aunque la diana caiga) ---
-      if (def.soporte.tipo === 'cuerda') {
+      if (!def.soporte || def.soporte.tipo === 'ninguno') {
+        // Sin soporte: diana móvil o integrada en la escenografía.
+      } else if (def.soporte.tipo === 'cuerda') {
         const ancla = new THREE.Vector3(...def.soporte.ancla);
         const enganche = centro.clone(); enganche.y += radio * 0.92;
         grupo.add(cilindroEntre(ancla, enganche, 0.07, matCuerda));
@@ -200,7 +212,7 @@ export function crearDianas() {
       } else {
         const base = def.soporte.base
           ? new THREE.Vector3(...def.soporte.base)
-          : new THREE.Vector3(centro.x, alturaSuelo(centro.x, centro.z) - 0.4, centro.z);
+          : new THREE.Vector3(centro.x, altura(centro.x, centro.z) - 0.4, centro.z);
         // El poste llega hasta detrás del centro: el balanceo (pequeño)
         // nunca lo despega visualmente de la diana.
         const hasta = centro.clone().addScaledVector(normalBase, -0.18);
@@ -302,7 +314,7 @@ export function crearDianas() {
         golpesNecesarios: def.multiple ? 3 : 1,
         progreso: 0,
         completada: false,
-        centro, normalBase, radioImpacto,
+        centro, centroBase: centro.clone(), movil: def.movil || null, normalBase, radioImpacto,
         pivote, oscilante, destello, manchas, pips,
         fase: (indiceZona * 4 + indiceDiana) * 1.37,
         // Animaciones efímeras (segundos restantes / progreso).
@@ -454,6 +466,25 @@ export function crearDianas() {
         continue;
       }
       if (d.completada) continue;
+      // Dianas móviles: vaivén (estandarte) o trayecto ida/vuelta
+      // suave (silla del telesilla, cuervo con diana colgante).
+      if (d.movil) {
+        const m = d.movil;
+        const f = ((t / (m.periodo || 12)) + (m.fase || 0)) % 1;
+        if (m.tipo === 'trayecto') {
+          const vaiven = 0.5 - 0.5 * Math.cos(f * Math.PI * 2);
+          d.centro.set(
+            m.desde[0] + (m.hasta[0] - m.desde[0]) * vaiven,
+            m.desde[1] + (m.hasta[1] - m.desde[1]) * vaiven,
+            m.desde[2] + (m.hasta[2] - m.desde[2]) * vaiven);
+        } else {
+          const eje = m.eje || [1, 0, 0];
+          const desp = Math.sin(f * Math.PI * 2) * (m.amplitud || 3);
+          d.centro.copy(d.centroBase).add(new THREE.Vector3(
+            eje[0] * desp, eje[1] * desp, eje[2] * desp));
+        }
+        d.pivote.position.copy(d.centro);
+      }
       // Balanceo suave con el viento, desfasado por diana.
       d.pivote.position.y = d.centro.y + Math.sin(t * 0.8 + d.fase) * 0.22;
       let giroZ = Math.sin(t * 0.9 + d.fase) * 0.045;
@@ -490,6 +521,7 @@ export function crearDianas() {
       d.destelloT = 0;
       d.sacudidaT = 0;
       d.pivote.visible = true;
+      d.centro.copy(d.centroBase);
       d.pivote.position.copy(d.centro);
       d.oscilante.scale.setScalar(1);
       d.oscilante.rotation.set(0, 0, 0);

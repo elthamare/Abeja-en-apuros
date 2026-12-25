@@ -25,6 +25,22 @@ const HITOS = {
   'El cobertizo': { piano: 1, cuerdas: 0.45, bajo: 0.42, arpegio: 0.25, contra: 0, densidad: 0.85 },
   'El estanque': { piano: 1, cuerdas: 0, bajo: 0, arpegio: 0, contra: 0, densidad: 0.55 },
 };
+Object.assign(HITOS, {
+  // Castillo al anochecer: cuerdas graves y espacio, piano escaso.
+  'El foso': { piano: 0.7, cuerdas: 0.9, bajo: 0.8, arpegio: 0.15, contra: 0.5, densidad: 0.7 },
+  'Las murallas': { piano: 0.8, cuerdas: 1, bajo: 0.85, arpegio: 0.25, contra: 0.6, densidad: 0.8 },
+  'La ventana': { piano: 0.6, cuerdas: 0.7, bajo: 0.5, arpegio: 0.1, contra: 0.3, densidad: 0.6 },
+  'La sala de armaduras': { piano: 0.9, cuerdas: 0.85, bajo: 0.7, arpegio: 0.35, contra: 0.55, densidad: 0.85 },
+  'La torre': { piano: 1, cuerdas: 0.6, bajo: 0.45, arpegio: 0.5, contra: 0.3, densidad: 0.9 },
+  'Las gárgolas': { piano: 1, cuerdas: 1, bajo: 0.8, arpegio: 0.6, contra: 0.7, densidad: 1 },
+  // Nieve al amanecer: piano y campanillas (arpegio agudo), luminoso.
+  'La pista': { piano: 1, cuerdas: 0.5, bajo: 0.5, arpegio: 0.85, contra: 0.2, densidad: 1 },
+  'El telesilla': { piano: 1, cuerdas: 0.65, bajo: 0.55, arpegio: 0.9, contra: 0.35, densidad: 1.05 },
+  'La gruta de hielo': { piano: 1, cuerdas: 0.25, bajo: 0.2, arpegio: 0.7, contra: 0, densidad: 0.6 },
+  'El valle': { piano: 1, cuerdas: 0.8, bajo: 0.6, arpegio: 0.7, contra: 0.4, densidad: 0.95 },
+  'La cabaña': { piano: 0.9, cuerdas: 0.7, bajo: 0.65, arpegio: 0.45, contra: 0.4, densidad: 0.85 },
+  'La montaña': { piano: 1, cuerdas: 0.9, bajo: 0.7, arpegio: 0.8, contra: 0.55, densidad: 1 },
+});
 const CAPAS_DEFECTO = { piano: 1, cuerdas: 0.6, bajo: 0.55, arpegio: 0.4, contra: 0.2, densidad: 0.9 };
 const NOMBRES_CAPA = ['piano', 'cuerdas', 'bajo', 'arpegio', 'contra'];
 
@@ -52,6 +68,8 @@ export function crearSonido() {
 
   // Estado musical (objetivos; los nodos se crean al iniciar la música).
   let hitoActual = null;
+  let transposicion = 0; // semitonos según el mundo
+  let mundoMusica = 'prado';
   let intensidadActual = 0;
   let objetivos = { ...CAPAS_DEFECTO };
   let musica = null; // { bus, filtro, capas, reverb, timer, ... }
@@ -363,7 +381,13 @@ export function crearSonido() {
 
     function acordeActual() {
       const idx = (musica.compas + musica.desplazamientoProgresion) % PROGRESION.length;
-      return ACORDES[PROGRESION[idx]];
+      const a = ACORDES[PROGRESION[idx]];
+      if (!transposicion) return a;
+      return {
+        bajo: a.bajo + transposicion,
+        cuerdas: a.cuerdas.map((m) => m + transposicion),
+        arpegio: a.arpegio.map((m) => m + transposicion),
+      };
     }
 
     // Scheduler con lookahead: programa las corcheas que caen en los
@@ -449,10 +473,10 @@ export function crearSonido() {
         }
         musica.indiceMelodia = nuevo;
         const vol = 0.085 + azar() * 0.045;
-        notaPiano(ESCALA[nuevo], t, vol, capas.piano);
+        notaPiano(ESCALA[nuevo] + transposicion, t, vol, capas.piano);
         // Armonía ocasional una tercera pentatónica por debajo.
         if (nuevo >= 2 && azar() < 0.22 * objetivos.cuerdas + 0.05) {
-          notaPiano(ESCALA[nuevo - 2], t + 0.012, vol * 0.45, capas.piano);
+          notaPiano(ESCALA[nuevo - 2] + transposicion, t + 0.012, vol * 0.45, capas.piano);
         }
       }
     }
@@ -466,6 +490,7 @@ export function crearSonido() {
     if (cambioHito) {
       hitoActual = hitoNombre || null;
       objetivos = { ...(HITOS[hitoActual] || CAPAS_DEFECTO) };
+      if (mundoMusica === 'castillo' && musica && ctx) campanaLejana();
     }
     const cambioIntensidad = Math.abs(nuevaIntensidad - intensidadActual) > 0.02;
     intensidadActual = nuevaIntensidad;
@@ -547,5 +572,34 @@ export function crearSonido() {
     osc.start(t); osc.stop(t + 0.2);
   }
 
-  return { asegurar, zumbido, campana, iniciarMusica, actualizarMusica, disparo, salpicadura, diana, colorEquivocado };
+  // Campana lejana del castillo: dos golpes graves con mucha sala.
+  function campanaLejana() {
+    if (!ctx || !musica) return;
+    [0, 1.6].forEach((retraso, i) => {
+      const t = ctx.currentTime + retraso;
+      [98, 147, 196].forEach((freq, j) => {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        const g = ctx.createGain();
+        const vol = (i === 0 ? 0.055 : 0.04) / (j + 1);
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 3.2);
+        osc.connect(g); g.connect(musica.reverb); g.connect(master);
+        osc.start(t); osc.stop(t + 3.4);
+      });
+    });
+  }
+
+  // Variante musical por mundo: castillo grave y nocturno (-5
+  // semitonos, campana lejana al pasar hitos), nieve luminosa de
+  // mañana (+7, arpegio de campanillas), prado como siempre.
+  function setMundo(nombre) {
+    mundoMusica = nombre || 'prado';
+    transposicion = nombre === 'castillo' ? -5 : nombre === 'nieve' ? 7 : 0;
+    hitoActual = null; // fuerza recargar capas del próximo hito
+  }
+
+  return { asegurar, zumbido, campana, iniciarMusica, actualizarMusica, setMundo, disparo, salpicadura, diana, colorEquivocado };
 }

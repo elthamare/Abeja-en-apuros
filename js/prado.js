@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RUTA, HITOS } from './camino.js';
 import { crearInsectos } from './insectos.js';
-import { alturaSuelo } from './terreno.js';
+import { alturaSuelo, normalSuelo } from './terreno.js';
 
 // Prado al atardecer a escala de insecto: flores como árboles, hierba como
 // bosque, gotas de rocío como lagos colgantes y polen flotando.
@@ -2350,5 +2350,5 @@ export function crearPrado() {
     return null;
   }
 
-  return { grupo: prado, animar, setCalidad, impactoPintura, insectos };
+  return { grupo: prado, animar, setCalidad, impactoPintura, insectos, alturaSuelo, normalSuelo };
 }

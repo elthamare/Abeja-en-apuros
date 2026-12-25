@@ -54,7 +54,11 @@ function texturaMancha() {
 // ya muestra su propio efecto). alImpactar(impacto, color) se llama en
 // todo impacto, de diana o normal, para que main distinga por
 // impacto.diana y ponga sonido/puntos según impacto.resultado.
+// prado = escenario del mundo: { impactoPintura, insectos?,
+// alturaSuelo?, normalSuelo? } (sin altura propia, la del prado).
 export function crearPintura(prado, alImpactar, comprobarDiana) {
+  const altura = prado.alturaSuelo || alturaSuelo;
+  const normal = prado.normalSuelo || normalSuelo;
   const grupo = new THREE.Group();
 
   // --- Bolas en vuelo (pool) ---
@@ -174,15 +178,15 @@ export function crearPintura(prado, alImpactar, comprobarDiana) {
       const p = bola.mesh.position;
       let impacto = null;
       if (comprobarDiana) impacto = comprobarDiana(p, bola.color);
-      if (!impacto && prado.insectos.impactoPintura(p, bola.color)) {
+      if (!impacto && prado.insectos && prado.insectos.impactoPintura(p, bola.color)) {
         impacto = { punto: p.clone(), normal: _normalV.set(0, 1, 0).clone(), insecto: true };
       } else if (!impacto) {
         impacto = prado.impactoPintura(p);
       }
-      if (!impacto && p.y <= alturaSuelo(p.x, p.z) + 0.3) {
-        const n = normalSuelo(p.x, p.z);
+      if (!impacto && p.y <= altura(p.x, p.z) + 0.3) {
+        const n = normal(p.x, p.z);
         impacto = {
-          punto: new THREE.Vector3(p.x, alturaSuelo(p.x, p.z), p.z),
+          punto: new THREE.Vector3(p.x, altura(p.x, p.z), p.z),
           normal: new THREE.Vector3(n.x, n.y, n.z),
         };
       }

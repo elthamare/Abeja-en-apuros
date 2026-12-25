@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { crearAbeja } from './abeja.js';
-import { crearPrado } from './prado.js';
 import { crearCamino } from './camino.js';
+import { MUNDOS } from './mundos.js';
 import { crearSonido } from './sonido.js';
 import { crearPintura, COLOR_IZQUIERDA, COLOR_DERECHA, VELOCIDAD_BOLA, GRAVEDAD_BOLA } from './pintura.js';
 import { crearDianas } from './dianas.js';
@@ -66,15 +66,45 @@ escena.add(rig);
 // sentado sobre la abeja, así que bajamos el punto de vista al lomo.
 camara.position.set(0, 0.82, -0.32); // asiento adelantado y alto (escritorio; en VR manda el visor)
 
-const prado = crearPrado();
-escena.add(prado.grupo);
-const dianas = crearDianas();
-escena.add(dianas.grupo);
-const pintura = crearPintura(prado, alImpactarPintura,
-  (punto, color) => dianas.impacto(punto, color));
-escena.add(pintura.grupo);
-const camino = crearCamino();
 const sonido = crearSonido();
+
+// --- Mundos intercambiables: prado -> castillo -> nieve ---
+// Cada mundo trae escenario, camino, dianas y ambiente; la puntuación
+// es independiente por mundo y al final del tercero se suma el total.
+let indiceMundo = 0;
+let mundo = null; // definición de MUNDOS
+let escenario = null, dianas = null, pintura = null, camino = null;
+let hitosOrdenados = [], indiceHito = 1, hitoActual = '', distanciaHito = 0;
+const resultados = []; // total de cada mundo completado, en orden
+
+function cargarMundo(indice) {
+  if (escenario) {
+    escena.remove(escenario.grupo);
+    escena.remove(dianas.grupo);
+    escena.remove(pintura.grupo);
+  }
+  indiceMundo = indice;
+  mundo = MUNDOS[indice];
+  escenario = mundo.crearEscenario();
+  escena.add(escenario.grupo);
+  camino = crearCamino(mundo.camino || {});
+  dianas = crearDianas(mundo.dianas || undefined, {
+    ruta: camino.ruta,
+    alturaSuelo: escenario.alturaSuelo,
+  });
+  escena.add(dianas.grupo);
+  pintura = crearPintura(escenario, alImpactarPintura,
+    (punto, color) => dianas.impacto(punto, color));
+  escena.add(pintura.grupo);
+  const amb = mundo.ambiente;
+  escena.background = new THREE.Color(amb.fondo);
+  escena.fog = new THREE.Fog(amb.niebla, amb.nieblaCerca, amb.nieblaLejos);
+  renderer.toneMappingExposure = amb.exposicion;
+  sonido.setMundo(mundo.id);
+  hitosOrdenados = [...camino.hitos]
+    .map((h) => ({ nombre: h.nombre, offset: ((h.u - camino.inicioU + 1) % 1) * camino.longitud }))
+    .sort((a, b) => a.offset - b.offset);
+}
 
 // Abeja bajo el jugador, fija respecto al rig (referencia anti-mareo).
 const abeja = crearAbeja();
@@ -208,18 +238,10 @@ function actualizarEstelas(dt, velocidad, intensidad) {
 
 // --- Estado del vuelo ---
 let volando = false;
-let distancia = camino.inicioU * camino.longitud; // salida junto a la casa
+let distancia = 0;
 let recorrido = 0; // metros volados desde la salida
 let vueltas = 0;
 let tiempo = 0;
-// Hitos en orden de paso desde la salida, con su distancia de recorrido:
-// al pasar junto a cada uno suena el zumbido y sale su nombre.
-const hitosOrdenados = [...camino.hitos]
-  .map((h) => ({ nombre: h.nombre, offset: ((h.u - camino.inicioU + 1) % 1) * camino.longitud }))
-  .sort((a, b) => a.offset - b.offset);
-let indiceHito = 1; // el 0 es la casa de salida
-let hitoActual = hitosOrdenados[0].nombre;
-let distanciaHito = hitosOrdenados[indiceHito].offset;
 
 // --- Puntuación de dianas ---
 // Fórmula: puntos base de dianas (1 golpe 100; varios 50+50+150=250)
@@ -252,7 +274,7 @@ function alImpactarPintura(impacto) {
   hud.textContent = '🎯 +' + (impacto.puntos || 0) + ' · ' +
     marcador.aciertos + ' aciertos / ' + marcador.disparos + ' disparos';
 }
-function reiniciarPartida() {
+function prepararVuelo(titulo) {
   marcador.disparos = 0; marcador.aciertos = 0;
   marcador.base = 0; marcador.penalizaciones = 0;
   dianas.reiniciar();
@@ -264,7 +286,25 @@ function reiniciarPartida() {
   hitoActual = hitosOrdenados[0].nombre;
   distanciaHito = hitosOrdenados[indiceHito].offset;
   volando = true;
-  cartel.mostrar('🐝 ¡Otra vuelta!', 'Dianas rosa con la izquierda, cian con la derecha', 3.5);
+  cartel.mostrar(titulo, mundo.subtitulo, 4);
+  hud.textContent = '🐝 ' + mundo.nombre;
+  hud.classList.add('visible');
+}
+function reiniciarPartida() {
+  prepararVuelo('🐝 ¡Otra vuelta!');
+}
+function continuarMundo() {
+  // Guarda el total del mundo terminado y pasa al siguiente; tras el
+  // tercero, Continuar vuelve al prado con la cuenta a cero.
+  resultados[indiceMundo] = puntosTotales().total;
+  if (indiceMundo >= MUNDOS.length - 1) {
+    resultados.length = 0;
+    cargarMundo(0);
+  } else {
+    cargarMundo(indiceMundo + 1);
+  }
+  sonido.zumbido(1.8, 12);
+  prepararVuelo('🐝 ' + mundo.nombre);
 }
 
 // --- Pantalla final de vuelta: estadísticas por zona y globales ---
@@ -280,26 +320,33 @@ function crearPantallaFinal() {
   mesh.visible = false;
   mesh.renderOrder = 50;
   // Botones 3D seleccionables con rayo de mando / clic en escritorio.
-  function boton(texto, x, activo) {
+  function boton(texto, x) {
     const bc = document.createElement('canvas');
     bc.width = 640; bc.height = 170;
-    const g = bc.getContext('2d');
-    g.fillStyle = activo ? '#ffd23f' : 'rgba(120,110,130,0.55)';
-    g.beginPath(); g.roundRect(8, 8, 624, 154, 77); g.fill();
-    g.fillStyle = activo ? '#2a1a05' : '#d8d0e0';
-    g.font = 'bold 68px Georgia, serif';
-    g.textAlign = 'center';
-    g.fillText(texto, 320, 110);
+    const texturaBoton = new THREE.CanvasTexture(bc);
+    texturaBoton.colorSpace = THREE.SRGBColorSpace;
     const b = new THREE.Mesh(new THREE.PlaneGeometry(1.62, 0.43),
-      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(bc),
+      new THREE.MeshBasicMaterial({ map: texturaBoton,
         transparent: true, depthWrite: false }));
     b.position.set(x, -1.18, 0.02);
     b.renderOrder = 51;
     mesh.add(b);
+    b.userData.setTexto = (nuevoTexto) => {
+      const g = bc.getContext('2d');
+      g.clearRect(0, 0, 640, 170);
+      g.fillStyle = '#ffd23f';
+      g.beginPath(); g.roundRect(8, 8, 624, 154, 77); g.fill();
+      g.fillStyle = '#2a1a05';
+      g.font = 'bold 62px Georgia, serif';
+      g.textAlign = 'center';
+      g.fillText(nuevoTexto, 320, 108);
+      texturaBoton.needsUpdate = true;
+    };
+    b.userData.setTexto(texto);
     return b;
   }
-  const btnRepetir = boton('↻ Repetir', -0.95, true);
-  const btnContinuar = boton('Continuar →', 0.95, false);
+  const btnRepetir = boton('↻ Repetir', -0.95);
+  const btnContinuar = boton('Continuar →', 0.95);
   function mostrar() {
     const g = c.getContext('2d');
     const { base, ratio, bonus, total, puntosDianas, penalizaciones } = puntosTotales();
@@ -313,7 +360,7 @@ function crearPantallaFinal() {
     g.textAlign = 'center';
     g.fillStyle = '#ffd23f';
     g.font = 'bold 78px Georgia, serif';
-    g.fillText('🏁 Vuelta completada', 800, 104);
+    g.fillText('🏁 ' + mundo.nombre, 800, 104);
     // Total protagonista, lo primero que se lee.
     g.fillStyle = '#ffffff';
     g.font = 'bold 168px Georgia, serif';
@@ -349,9 +396,20 @@ function crearPantallaFinal() {
     g.fillStyle = '#ffffff';
     g.font = 'bold 56px Georgia, serif';
     g.fillText(base + ' + ' + bonus + ' = ' + total + ' puntos', 800, y);
+    // Total acumulado de los mundos completados (este incluido).
+    const acumulado = resultados.reduce((n, v, i) =>
+      n + (i === indiceMundo ? total : (v || 0)), 0) +
+      (resultados[indiceMundo] === undefined ? total : 0);
+    const esUltimo = indiceMundo >= MUNDOS.length - 1;
+    g.fillStyle = '#ffe9a8';
+    g.font = 'bold 52px Georgia, serif';
+    g.fillText(esUltimo
+      ? '🏆 TOTAL DE LOS TRES MUNDOS: ' + acumulado + ' puntos'
+      : 'Acumulado hasta ahora: ' + acumulado + ' puntos', 800, 956);
+    btnContinuar.userData.setTexto(esUltimo ? '↻ Al prado' : 'Continuar →');
     g.font = '40px Georgia, serif';
     g.fillStyle = '#c9b995';
-    g.fillText('Apunta a un botón y pulsa el gatillo', 800, 1012);
+    g.fillText('Apunta a un botón y pulsa el gatillo', 800, 1024);
     textura.needsUpdate = true;
     mesh.visible = true;
   }
@@ -360,16 +418,26 @@ function crearPantallaFinal() {
 const pantallaFinal = crearPantallaFinal();
 rig.add(pantallaFinal.mesh);
 
+let mundoInicial = 0;
+document.querySelectorAll('[data-mundo]').forEach((botonMundo) => {
+  botonMundo.addEventListener('click', () => {
+    mundoInicial = Number(botonMundo.dataset.mundo) || 0;
+    document.querySelectorAll('[data-mundo]').forEach((b) =>
+      b.classList.toggle('elegido', b === botonMundo));
+    if (!volando && indiceMundo !== mundoInicial) cargarMundo(mundoInicial);
+  });
+});
+cargarMundo(0); // fondo de la portada y estado inicial
+
 function empezarVuelo() {
   if (volando) return;
-  volando = true;
   overlay.classList.add('oculto');
   sonido.asegurar();
   sonido.iniciarMusica();
+  resultados.length = 0;
+  if (indiceMundo !== mundoInicial) cargarMundo(mundoInicial);
   sonido.zumbido(1.8, 12); // zumbido corto de despegue
-  cartel.mostrar('🐝 Abeja en apuros', 'Dianas rosa izquierda · cian derecha', 4.5);
-  hud.textContent = '🐝 La casa del prado · mira alrededor';
-  hud.classList.add('visible');
+  prepararVuelo('🐝 ' + mundo.nombre);
 }
 
 // --- Disparo de pintura con ambos mandos ---
@@ -506,7 +574,7 @@ function elegirEnPantallaFinal(objeto) {
   if (tocados.length && tocados[0].object === pantallaFinal.btnRepetir) {
     reiniciarPartida();
   } else if (tocados.length) {
-    cartel.mostrar('Continuar', 'Próximamente: más escenarios', 2.5);
+    continuarMundo();
   }
 }
 
@@ -570,7 +638,7 @@ window.addEventListener('pointerup', (ev) => {
     if (tocados.length && tocados[0].object === pantallaFinal.btnRepetir) {
       reiniciarPartida();
     } else if (tocados.length) {
-      cartel.mostrar('Continuar', 'Próximamente: más escenarios', 2.5);
+      continuarMundo();
     }
   } else if (volando && !renderer.xr.isPresenting
       && performance.now() - clicT < 260
@@ -613,14 +681,14 @@ function ajustarCalidad(dt) {
   if (fpsSuave < 55 && nivelCalidad < 2) nivelCalidad++;
   else if (fpsSuave > 68 && nivelCalidad > 0) nivelCalidad--;
   else return;
-  prado.setCalidad(nivelCalidad);
+  escenario.setCalidad(nivelCalidad);
 }
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(reloj.getDelta(), 0.05);
   tiempo += dt;
   ajustarCalidad(dt);
-  prado.animar(tiempo, rig.position, rig.quaternion, dt);
+  escenario.animar(tiempo, rig.position, rig.quaternion, dt);
   pintura.actualizar(dt);
   dianas.animar(tiempo, dt);
   actualizarMandos(dt);
@@ -669,7 +737,7 @@ renderer.setAnimationLoop(() => {
     sonido.actualizarMusica(hitoActual, intensidad);
     cartel.actualizar(dt);
   } else {
-    // Antes de volar: la abeja espera junto a la casa del prado.
+    // Antes de volar: la abeja espera en la salida del mundo.
     const pose = camino.poseEn(camino.inicioU, dt);
     rig.position.copy(pose.posicion);
     rig.quaternion.copy(pose.cuaternion);

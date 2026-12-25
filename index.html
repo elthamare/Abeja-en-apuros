@@ -20,6 +20,9 @@
   button:hover{background:#ffe066}
   button.secundario{background:transparent;color:#ffd23f;border:2px solid #ffd23f;box-shadow:none}
   button:disabled{opacity:.45;cursor:default}
+  .mundos{display:flex;gap:.6rem;flex-wrap:wrap;justify-content:center;margin-top:.4rem}
+  .mundos button{font-size:.98rem;padding:.55rem 1.15rem;background:transparent;color:#e8dcc0;border:2px solid rgba(255,210,63,.55);box-shadow:none}
+  .mundos button.elegido{background:#ffd23f;color:#2a1a05;border-color:#ffd23f}
   #estado{margin-top:1rem;font-size:.95rem;color:#b8a888;min-height:1.4em}
   #hud{position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);z-index:5;background:rgba(26,16,38,.55);
     padding:.45rem 1.1rem;border-radius:999px;font-size:.95rem;pointer-events:none;opacity:0;transition:opacity .4s}
@@ -40,15 +43,21 @@
 <div id="overlay">
   <div style="font-size:3rem">🐝</div>
   <h1>Abeja en apuros</h1>
-  <p>Vas montado en una abeja sobre un prado al atardecer, en un viaje tranquilo
-     de unos tres minutos: la casa del prado, un looping completo, la casa de piedra,
-     el molino, el tractor, el cobertizo y el estanque con puente, entre flores
-     gigantes e insectos amigables. Mira alrededor libremente;
-     la abeja siempre está bajo ti como referencia. Con los gatillos de
-     ambos mandos disparas bolas de pintura (rosa con la izquierda,
-     cian con la derecha) que manchan todo lo que tocan. Acierta las
-     24 dianas del recorrido, cada una con su color, y al final de la
-     vuelta verás tu puntuación y estadísticas por zona.</p>
+  <p>Vas montado en una abeja en tres viajes de unos tres minutos:
+     el prado al atardecer, el castillo al anochecer —por la ventana,
+     la sala de armaduras y la torre, saliendo entre gárgolas— y la
+     nieve al amanecer, bajando la pista y atravesando una gruta de
+     hielo. Mira alrededor libremente; la abeja siempre está bajo ti
+     como referencia. Con los gatillos de ambos mandos disparas bolas
+     de pintura (rosa con la izquierda, cian con la derecha) que
+     manchan todo lo que tocan. Acierta las 24 dianas de cada mundo,
+     cada una con su color: puntuación independiente por mundo y
+     total acumulado al final.</p>
+  <div class="mundos">
+    <button data-mundo="0" class="elegido">🌼 El prado</button>
+    <button data-mundo="1">🏰 El castillo</button>
+    <button data-mundo="2">❄️ La nieve</button>
+  </div>
   <div class="botones">
     <button id="btn-vr">🥽 Entrar en VR</button>
     <button id="btn-escritorio" class="secundario">🖥️ Probar en pantalla</button>
