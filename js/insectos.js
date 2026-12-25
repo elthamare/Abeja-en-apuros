@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { alturaSuelo } from './terreno.js';
 
 // Insectos amigables de la zona base: ambiente vivo durante el recorrido,
 // sin enemigos. Mariposas con territorio entre flores, libélulas
@@ -52,11 +53,31 @@ function crearAbejaRuta() {
   const cabeza = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 10), negro);
   cabeza.position.z = -0.95;
   g.add(cabeza);
+  // Pelaje simple: halo suave y translúcido sobre tórax y abdomen que
+  // se lee como vello a distancia (la protagonista lleva shader).
+  const matVello = new THREE.MeshStandardMaterial({
+    color: 0xffd76a, roughness: 1, transparent: true, opacity: 0.32,
+    depthWrite: false,
+  });
+  const velloTorax = new THREE.Mesh(new THREE.SphereGeometry(0.58, 12, 9), matVello);
+  velloTorax.position.z = -0.35; g.add(velloTorax);
+  const velloAbdomen = new THREE.Mesh(new THREE.SphereGeometry(0.7, 12, 9), matVello);
+  velloAbdomen.scale.set(0.95, 0.9, 1.4); velloAbdomen.position.z = 0.55; g.add(velloAbdomen);
   [-0.2, 0.2].forEach((x) => {
-    const ojo = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8),
-      new THREE.MeshStandardMaterial({ color: 0x14100c, roughness: 0.25 }));
+    const ojo = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0x14100c, roughness: 0.18, envMapIntensity: 1.2 }));
+    ojo.scale.set(0.8, 1.15, 0.9);
     ojo.position.set(x, 0.12, -1.28);
     g.add(ojo);
+    const brillo = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6),
+      new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    brillo.position.set(x + 0.04, 0.22, -1.42);
+    g.add(brillo);
+    const mejilla = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6),
+      new THREE.MeshStandardMaterial({ color: 0xff9d7a, roughness: 1 }));
+    mejilla.scale.set(1, 0.7, 0.4);
+    mejilla.position.set(x * 1.5, -0.14, -1.24);
+    g.add(mejilla);
     const antena = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.55, 5), negro);
     antena.position.set(x * 1.4, 0.48, -1.15);
     antena.rotation.set(-0.7, 0, x * 1.6);
@@ -94,6 +115,7 @@ function crearAbejaRuta() {
     alas.push(ala);
   });
   g.userData.alas = alas;
+  g.userData.materiales = [amarillo, negro];
   return g;
 }
 
@@ -101,6 +123,52 @@ export function crearInsectos() {
   const grupo = new THREE.Group();
   const rand = aleatorioSemilla(777001);
   const animables = []; // funciones (t, posJugador) => void
+  // Insectos manchables con pintura: posición viva, radio y materiales
+  // cuyo emisivo se tiñe un rato (sin dañarlos, solo manchados).
+  const manchables = [];
+  function registrarManchable(objeto, radio, materiales) {
+    const entrada = {
+      objeto, radio,
+      materiales: materiales.map((mat) => ({
+        mat,
+        emisivo: mat.emissive ? mat.emissive.clone() : null,
+        intensidad: mat.emissiveIntensity ?? 0,
+      })),
+      mancha: 0, colorMancha: null,
+    };
+    manchables.push(entrada);
+    return entrada;
+  }
+  const _posM = new THREE.Vector3();
+  function impactoPintura(punto, color) {
+    for (const e of manchables) {
+      if (!e.objeto.visible) continue;
+      e.objeto.getWorldPosition(_posM);
+      if (_posM.distanceTo(punto) < e.radio) {
+        e.mancha = 1;
+        e.colorMancha = color;
+        return true;
+      }
+    }
+    return false;
+  }
+  animables.push((t, _pos, dt) => {
+    const paso = dt || 0.016;
+    manchables.forEach((e) => {
+      if (e.mancha <= 0) return;
+      e.mancha = Math.max(0, e.mancha - paso / 14); // se va en ~14 s
+      e.materiales.forEach(({ mat, emisivo, intensidad }) => {
+        if (!mat.emissive) return;
+        if (e.mancha > 0 && e.colorMancha) {
+          mat.emissive.copy(e.colorMancha);
+          mat.emissiveIntensity = intensidad + e.mancha * 0.85;
+        } else if (emisivo) {
+          mat.emissive.copy(emisivo);
+          mat.emissiveIntensity = intensidad;
+        }
+      });
+    });
+  });
 
   // --- Mariposas entre flores (cerca de los hitos y del prado) ---
   const centrosMariposa = [
@@ -109,19 +177,72 @@ export function crearInsectos() {
     [95, 140], [-40, 120], [190, 250], [-215, 300],
   ];
   const coloresMariposa = [0xff8c42, 0xc77dff, 0x57b6ff, 0xff6b9d, 0xffd23f, 0xffffff];
+  // Dibujo de ala en grises (lo tiñe el color): borde oscuro, lunares
+  // claros y ojo en la esquina, como una mariposa de verdad.
+  const texAlaMariposa = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g2 = c.getContext('2d');
+    g2.fillStyle = '#f2f2f2'; g2.fillRect(0, 0, 128, 128);
+    const grad = g2.createRadialGradient(18, 64, 6, 18, 64, 120);
+    grad.addColorStop(0, 'rgba(255,255,255,0.9)');
+    grad.addColorStop(0.65, 'rgba(210,210,210,0.25)');
+    grad.addColorStop(1, 'rgba(40,30,35,0.95)');
+    g2.fillStyle = grad; g2.fillRect(0, 0, 128, 128);
+    g2.fillStyle = 'rgba(35,25,30,0.9)';
+    for (let i = 0; i < 9; i++) {
+      g2.beginPath();
+      g2.arc(88 + rand() * 34, 10 + rand() * 108, 4 + rand() * 6, 0, 7);
+      g2.fill();
+    }
+    // Ojo: anillos concéntricos cerca de la punta.
+    [[20, 'rgba(35,25,30,0.95)'], [14, 'rgba(255,255,255,0.95)'], [8, 'rgba(35,25,30,0.95)'], [3.5, 'rgba(255,255,255,1)']]
+      .forEach(([r, col]) => {
+        g2.fillStyle = col;
+        g2.beginPath(); g2.arc(102, 34, r, 0, 7); g2.fill();
+      });
+    // Venas desde la base.
+    g2.strokeStyle = 'rgba(60,45,50,0.55)'; g2.lineWidth = 2;
+    for (let i = 0; i < 6; i++) {
+      g2.beginPath(); g2.moveTo(4, 64);
+      g2.quadraticCurveTo(60, 64 + (i - 2.5) * 18, 126, 12 + i * 21);
+      g2.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  })();
   const mariposas = [];
   for (let i = 0; i < 12; i++) {
     const [cx, cz] = centrosMariposa[i % centrosMariposa.length];
     const mariposa = new THREE.Group();
     const color = coloresMariposa[i % coloresMariposa.length];
     const mat = new THREE.MeshStandardMaterial({
-      color, roughness: 0.6, side: THREE.DoubleSide,
-      emissive: color, emissiveIntensity: 0.18,
+      color, map: texAlaMariposa, roughness: 0.6, side: THREE.DoubleSide,
+      emissive: color, emissiveIntensity: 0.14,
     });
     const cuerpo = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.55, 4, 8),
       new THREE.MeshStandardMaterial({ color: 0x33241a, roughness: 0.9 }));
     cuerpo.rotation.x = Math.PI / 2;
     mariposa.add(cuerpo);
+    const cabezaM = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8),
+      new THREE.MeshStandardMaterial({ color: 0x33241a, roughness: 0.85 }));
+    cabezaM.position.set(0, 0.08, -0.5);
+    mariposa.add(cabezaM);
+    [-1, 1].forEach((lado) => {
+      const ojoM = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6),
+        new THREE.MeshStandardMaterial({ color: 0x14100c, roughness: 0.2 }));
+      ojoM.position.set(lado * 0.11, 0.16, -0.6);
+      mariposa.add(ojoM);
+      const antenaM = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.62, 5),
+        cabezaM.material);
+      antenaM.position.set(lado * 0.14, 0.42, -0.62);
+      antenaM.rotation.set(-0.6, 0, lado * -0.5);
+      mariposa.add(antenaM);
+      const bolitaM = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), mat);
+      bolitaM.position.set(lado * 0.3, 0.66, -0.8);
+      mariposa.add(bolitaM);
+    });
     const alas = [];
     [-1, 1].forEach((lado) => {
       const ala = new THREE.Mesh(alaGeo(1.05, 0.95), mat);
@@ -135,18 +256,40 @@ export function crearInsectos() {
     mariposas.push(mariposa);
     const fase = rand() * 100, radio = 7 + rand() * 13, altura = 6 + rand() * 9;
     const vel = 0.14 + rand() * 0.12;
+    // Posadero: una flor de su territorio donde se posa un rato con las
+    // alas abriéndose y cerrándose despacio, y luego sigue su ronda.
+    const posadero = new THREE.Vector3(
+      cx + (rand() - 0.5) * 16, 0, cz + (rand() - 0.5) * 16);
+    posadero.y = alturaSuelo(posadero.x, posadero.z) + 8 + rand() * 6;
+    const periodo = 20 + rand() * 14;
+    registrarManchable(mariposa, 3.2, [mat]);
     animables.push((t) => {
       if (!mariposa.visible) return;
       const a = t * vel + fase;
       const x = cx + Math.sin(a) * radio + Math.sin(a * 2.7) * 3;
       const z = cz + Math.cos(a * 0.83) * radio;
-      const y = altura + Math.sin(t * 0.9 + fase) * 1.8 + Math.sin(t * 2.3 + fase * 2) * 0.5;
+      const y = alturaSuelo(cx, cz) + altura + Math.sin(t * 0.9 + fase) * 1.8
+        + Math.sin(t * 2.3 + fase * 2) * 0.5;
       const dx = Math.cos(a) * radio * vel;
       const dz = -Math.sin(a * 0.83) * radio * vel * 0.83;
-      mariposa.position.set(x, y, z);
+      // Ciclo: vuela, desciende al posadero, descansa ~5 s, despega.
+      const ciclo = (t + fase * 3.7) % periodo;
+      const descanso = periodo - 5;
+      let fPosada = 0;
+      if (ciclo > descanso - 2 && ciclo < descanso) fPosada = (ciclo - (descanso - 2)) / 2;
+      else if (ciclo >= descanso && ciclo < descanso + 3.4) fPosada = 1;
+      else if (ciclo >= descanso + 3.4) fPosada = Math.max(0, 1 - (ciclo - descanso - 3.4) / 1.6);
+      fPosada = fPosada * fPosada * (3 - 2 * fPosada);
+      mariposa.position.set(
+        x + (posadero.x - x) * fPosada,
+        y + (posadero.y - y) * fPosada,
+        z + (posadero.z - z) * fPosada);
       mariposa.rotation.y = Math.atan2(dx, dz) + Math.PI;
-      mariposa.rotation.z = Math.sin(t * 1.3 + fase) * 0.25;
-      const batido = Math.sin(t * 11 + fase * 7) * 0.95;
+      mariposa.rotation.z = Math.sin(t * 1.3 + fase) * 0.25 * (1 - fPosada);
+      mariposa.rotation.x = -0.35 * fPosada;
+      const batidoVuelo = Math.sin(t * 11 + fase * 7) * 0.95;
+      const batidoReposo = 0.55 + Math.sin(t * 1.6 + fase) * 0.5;
+      const batido = batidoVuelo * (1 - fPosada) + batidoReposo * fPosada;
       alas.forEach((ala, j) => {
         ala.rotation.z = (j === 0 ? -1 : 1) * (0.25 + batido * 0.75);
       });
@@ -162,10 +305,18 @@ export function crearInsectos() {
     const mat = new THREE.MeshStandardMaterial({
       color, roughness: 0.35, metalness: 0.35, envMapIntensity: 1.1,
     });
-    const abdomen = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 1.5, 4, 8), mat);
-    abdomen.rotation.x = Math.PI / 2;
-    abdomen.position.z = 0.8;
-    libelula.add(abdomen);
+    // Cola segmentada: anillos que se afinan, con bandas claras.
+    const matBanda = new THREE.MeshStandardMaterial({
+      color: 0xf4ead5, roughness: 0.5, emissive: 0xf4ead5, emissiveIntensity: 0.08,
+    });
+    for (let seg = 0; seg < 7; seg++) {
+      const r = 0.16 - seg * 0.016;
+      const anillo = new THREE.Mesh(new THREE.SphereGeometry(r, 10, 8),
+        seg % 2 ? matBanda : mat);
+      anillo.scale.set(0.85, 0.85, 1.5);
+      anillo.position.z = 0.35 + seg * 0.3;
+      libelula.add(anillo);
+    }
     const torax = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 9), mat);
     libelula.add(torax);
     const ojos = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8),
@@ -173,25 +324,36 @@ export function crearInsectos() {
     ojos.scale.set(1.25, 0.8, 0.8);
     ojos.position.set(0, 0.1, -0.3);
     libelula.add(ojos);
+    [-1, 1].forEach((lado) => {
+      const brilloL = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 6),
+        new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      brilloL.position.set(lado * 0.2, 0.26, -0.52);
+      libelula.add(brilloL);
+    });
     const alas = [];
     [-1, 1].forEach((lado) => {
-      const ala = new THREE.Mesh(alaGeo(1.35, 0.48), matAla);
-      ala.position.set(lado * 0.1, 0.22, 0.18);
-      ala.scale.x = lado;
-      ala.rotation.y = lado * 0.12;
-      libelula.add(ala);
-      alas.push(ala);
+      // Dos pares: delanteras largas y traseras más anchas, iridiscentes.
+      [[1.45, 0.42, -0.05, 0.1], [1.25, 0.58, 0.32, 0.38]].forEach(([ancho, largo, z, giro]) => {
+        const ala = new THREE.Mesh(alaGeo(ancho, largo), matAla);
+        ala.position.set(lado * 0.1, 0.22, z);
+        ala.scale.x = lado;
+        ala.rotation.y = lado * giro;
+        libelula.add(ala);
+        alas.push(ala);
+      });
     });
+    registrarManchable(libelula, 3.0, [mat]);
     libelula.scale.setScalar(1.6);
     grupo.add(libelula);
     const fase = rand() * 100, radio = 12 + rand() * 22;
     animables.push((t) => {
-      // Vuelo a tirones suaves: avance senoidal con pausas (hover).
+      // Pasadas rápidas y suspensiones: el avance se concentra en
+      // ráfagas y luego se queda casi quieta mirando el agua.
       const a = t * 0.32 + fase;
-      const avance = a + Math.sin(a * 3) * 0.35;
+      const avance = a + Math.sin(a * 3) * 0.52;
       const x = cx + Math.sin(avance) * radio;
       const z = cz + Math.cos(avance * 0.9) * radio * 0.72;
-      const y = 4.5 + Math.sin(t * 1.7 + fase) * 1.6 + Math.sin(t * 4.1 + fase) * 0.35;
+      const y = alturaSuelo(cx, cz) + 4.5 + Math.sin(t * 1.7 + fase) * 1.6 + Math.sin(t * 4.1 + fase) * 0.35;
       libelula.position.set(x, y, z);
       libelula.rotation.y = Math.atan2(Math.cos(avance), -Math.sin(avance * 0.9) * 0.72) + Math.PI / 2;
       libelula.rotation.x = Math.sin(t * 2.2 + fase) * 0.18;
@@ -232,6 +394,7 @@ export function crearInsectos() {
     const abeja = crearAbejaRuta();
     abeja.scale.setScalar(1.1 + rand() * 0.35);
     grupo.add(abeja);
+    registrarManchable(abeja, 3.4, abeja.userData.materiales);
     const curva = new THREE.CatmullRomCurve3(
       puntos.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
       true, 'centripetal', 0.5);
@@ -253,11 +416,15 @@ export function crearInsectos() {
   animables.push((t) => {
     abejas.forEach((a) => {
       if (!a.abeja.visible) return;
-      const u = (a.fase + (t * a.velocidad) / a.longitud) % 1;
+      // Inspección de flores: la velocidad ondula (frena y se asoma,
+      // luego acelera) sin salirse de su ruta ni ir nunca hacia atrás.
+      const u = (a.fase + (t * a.velocidad) / a.longitud
+        + Math.sin(t * 0.45 + a.faseAlas) * 0.0035) % 1;
       a.curva.getPointAt(u, _posAbeja);
       a.curva.getTangentAt(u, _tangente);
       // Pequeño vaivén vertical de vuelo, sin salirse de su ruta.
-      _posAbeja.y += Math.sin(t * 3.1 + a.faseAlas) * 0.35;
+      _posAbeja.y += Math.sin(t * 3.1 + a.faseAlas) * 0.35
+        - Math.max(0, Math.sin(t * 0.45 + a.faseAlas - 1.2)) * 1.6;
       a.abeja.position.copy(_posAbeja);
       // Orientación según la tangente (la cabeza mira a -Z, de ahí el
       // lookAt desde el origen hacia la tangente).
@@ -302,13 +469,23 @@ export function crearInsectos() {
     new THREE.MeshStandardMaterial({ color: 0x1c1410, roughness: 0.6 }),
     N_MARIQUITAS);
   grupo.add(cuerposMariquita, cabezasMariquita);
+  // Patitas (6 por mariquita) y ojos con brillo, instanciados.
+  const patasMariquita = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.045, 0.06, 0.85, 5),
+    new THREE.MeshStandardMaterial({ color: 0x1c1410, roughness: 0.9 }),
+    N_MARIQUITAS * 6);
+  const ojosMariquita = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.09, 8, 6),
+    new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    N_MARIQUITAS * 2);
+  grupo.add(patasMariquita, ojosMariquita);
   const hogaresMariquita = [];
   for (let i = 0; i < N_MARIQUITAS; i++) {
     const centros = [[40, 60], [120, 300], [-160, 210], [-60, -170], [85, -170], [-90, 350], [150, -60]];
     const [cx, cz] = centros[i % centros.length];
     hogaresMariquita.push({
       x: cx + (rand() - 0.5) * 36, z: cz + (rand() - 0.5) * 36,
-      y: 1.2 + rand() * 2.6, fase: rand() * 100, radio: 1.5 + rand() * 3,
+      fase: rand() * 100, radio: 1.5 + rand() * 3,
     });
   }
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(),
@@ -320,15 +497,40 @@ export function crearInsectos() {
       const x = h.x + Math.sin(a) * h.radio;
       const z = h.z + Math.cos(a * 0.8) * h.radio;
       const rumbo = Math.atan2(Math.cos(a), -Math.sin(a * 0.8) * 0.8);
+      const sueloM = alturaSuelo(x, z);
+      const yM = sueloM + 0.42 + Math.abs(Math.sin(t * 7 + h.fase)) * 0.05;
       _e.set(0, rumbo, 0); _q.setFromEuler(_e);
-      _m.compose(_v.set(x, h.y, z), _q, _esc);
+      _m.compose(_v.set(x, yM, z), _q, _esc);
       cuerposMariquita.setMatrixAt(i, _m);
-      _v.x += Math.sin(rumbo) * 0.62; _v.z += Math.cos(rumbo) * 0.62; _v.y -= 0.08;
-      _m.compose(_v, _q, _escCabeza);
+      const hx = x + Math.sin(rumbo) * 0.62, hz = z + Math.cos(rumbo) * 0.62;
+      _m.compose(_v.set(hx, yM - 0.06, hz), _q, _escCabeza);
       cabezasMariquita.setMatrixAt(i, _m);
+      // Ojos mirando hacia donde camina.
+      [-1, 1].forEach((lado, j) => {
+        _m.compose(_v.set(
+          hx + Math.sin(rumbo) * 0.2 + Math.cos(rumbo) * lado * 0.14,
+          yM + 0.1,
+          hz + Math.cos(rumbo) * 0.2 - Math.sin(rumbo) * lado * 0.14),
+        _q, _escCabeza);
+        ojosMariquita.setMatrixAt(i * 2 + j, _m);
+      });
+      // Patitas que se mueven al caminar (trípode alterno).
+      for (let pata = 0; pata < 6; pata++) {
+        const lado = pata < 3 ? -1 : 1;
+        const fila = pata % 3;
+        const avance = Math.sin(t * 9 + h.fase + (fila + (lado > 0 ? 1 : 0)) * Math.PI) * 0.22;
+        const lx = lado * 0.52, lz = (fila - 1) * 0.42 + avance;
+        const wx = x + lx * Math.cos(rumbo) + lz * Math.sin(rumbo);
+        const wz = z - lx * Math.sin(rumbo) + lz * Math.cos(rumbo);
+        _e.set(lado * 0.7, rumbo, lado * 0.9); _q.setFromEuler(_e);
+        _m.compose(_v.set(wx, sueloM + 0.24, wz), _q, _escCabeza);
+        patasMariquita.setMatrixAt(i * 6 + pata, _m);
+      }
     });
     cuerposMariquita.instanceMatrix.needsUpdate = true;
     cabezasMariquita.instanceMatrix.needsUpdate = true;
+    patasMariquita.instanceMatrix.needsUpdate = true;
+    ojosMariquita.instanceMatrix.needsUpdate = true;
   });
 
   // --- Saltamontes que saltan cuando pasas cerca ---
@@ -345,13 +547,28 @@ export function crearInsectos() {
     cabeza.position.set(0, 0.28, -0.75);
     g.add(cabeza);
     [-1, 1].forEach((lado) => {
+      const ojoS = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 6),
+        new THREE.MeshStandardMaterial({ color: 0x2a1c08, roughness: 0.25 }));
+      ojoS.position.set(lado * 0.2, 0.42, -0.92);
+      g.add(ojoS);
+      const antenaS = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.5, 5), mat);
+      antenaS.position.set(lado * 0.16, 0.85, -1.15);
+      antenaS.rotation.set(-0.85, 0, lado * -0.35);
+      g.add(antenaS);
+    });
+    const alaS = new THREE.Mesh(alaGeo(0.32, 1.15), matAla);
+    alaS.position.set(0, 0.34, 0.25);
+    alaS.rotation.y = Math.PI / 2;
+    g.add(alaS);
+    [-1, 1].forEach((lado) => {
       const pata = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 1.5, 6), mat);
       pata.position.set(lado * 0.4, 0.25, 0.45);
       pata.rotation.set(0.9, 0, lado * 0.7);
       g.add(pata);
     });
     g.scale.setScalar(1.7);
-    const hogar = new THREE.Vector3(cx + (rand() - 0.5) * 30, 1.6, cz + (rand() - 0.5) * 30);
+    const hogar = new THREE.Vector3(cx + (rand() - 0.5) * 30, 0, cz + (rand() - 0.5) * 30);
+    hogar.y = alturaSuelo(hogar.x, hogar.z) + 0.85;
     g.position.copy(hogar);
     grupo.add(g);
     saltamontes.push({ g, hogar, saltoT: -10 - rand() * 8, dir: rand() * Math.PI * 2 });
@@ -374,7 +591,7 @@ export function crearInsectos() {
           s.hogar.z + Math.cos(s.dir) * avance);
         s.g.rotation.set(-0.5 + f * 0.9, s.dir + Math.PI, 0);
         if (f > 0.97) {
-          s.hogar.copy(s.g.position); s.hogar.y = 1.6;
+          s.hogar.copy(s.g.position); s.hogar.y = alturaSuelo(s.hogar.x, s.hogar.z) + 0.85;
         }
       } else {
         s.g.position.copy(s.hogar);
@@ -434,9 +651,9 @@ export function crearInsectos() {
   // posJugador solo lo usan los saltamontes para saltar al pasar; ningún
   // insecto sigue ni acompaña al jugador (el tercer argumento que main
   // pudiera pasar, el quaternion, ya no se usa).
-  function animar(t, posJugador) {
+  function animar(t, posJugador, _quat, dt) {
     uniformesLuc.uTiempo.value = t;
-    animables.forEach((fn) => fn(t, posJugador));
+    animables.forEach((fn) => fn(t, posJugador, dt));
   }
 
   // nivel 0 = todo; 1 = recorte suave; 2 = recorte fuerte. Solo cambia
@@ -450,5 +667,5 @@ export function crearInsectos() {
     mariposas.forEach((m, i) => { m.visible = i < nMariposas; });
   }
 
-  return { grupo, animar, setCalidad };
+  return { grupo, animar, setCalidad, impactoPintura };
 }

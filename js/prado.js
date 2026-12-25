@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RUTA, HITOS } from './camino.js';
 import { crearInsectos } from './insectos.js';
+import { alturaSuelo } from './terreno.js';
 
 // Prado al atardecer a escala de insecto: flores como árboles, hierba como
 // bosque, gotas de rocío como lagos colgantes y polen flotando.
@@ -155,13 +156,15 @@ export function crearPrado() {
   prado.add(rebote);
 
   // --- Suelo con relieve suave ---
-  const sueloGeo = new THREE.CircleGeometry(740, 72, 0, Math.PI * 2);
+  // Plano segmentado (el círculo anterior solo tenía vértices en el
+  // borde: el interior interpolaba en triángulos enormes y el relieve
+  // no coincidía con donde se colocaban los elementos). Cada vértice
+  // usa alturaSuelo(), la misma función con la que se asienta todo.
+  const sueloGeo = new THREE.PlaneGeometry(1500, 1500, 150, 150);
   sueloGeo.rotateX(-Math.PI / 2);
   const pos = sueloGeo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i), z = pos.getZ(i);
-    const d = Math.hypot(x, z);
-    pos.setY(i, Math.sin(x * 0.045) * Math.cos(z * 0.05) * 2.2 * Math.min(1, d / 60) - Math.max(0, d - 520) * 0.06);
+    pos.setY(i, alturaSuelo(pos.getX(i), pos.getZ(i) + 90));
   }
   sueloGeo.computeVertexNormals();
   // Textura procedural de suelo: manchas de hierba/tierra en canvas.
@@ -440,14 +443,15 @@ export function crearPrado() {
     const altura = 7 + rand() * 13;
     const inclinacion = (rand() - 0.5) * 0.22;
     const giro = rand() * Math.PI * 2;
-    // Tallo.
+    const sueloFlor = alturaSuelo(x, z);
+    // Tallo enterrado 0,4 en el suelo real de su punto.
     e.set(inclinacion, giro, inclinacion * 0.6); q.setFromEuler(e);
-    m.compose(v.set(x, 0, z), q, esc.set(1, altura, 1));
+    m.compose(v.set(x, sueloFlor - 0.4, z), q, esc.set(1, altura, 1));
     tallos.setMatrixAt(i, m);
     // Cabeza de la flor en la punta del tallo inclinado.
     const hx = x + Math.sin(inclinacion * 0.6) * altura * 0.4;
     const hz = z - Math.sin(inclinacion) * altura * 0.4;
-    const hy = altura;
+    const hy = sueloFlor - 0.4 + altura;
     const tam = 0.8 + rand() * 0.9;
     e.set(0.5 + rand() * 0.5, giro, 0); q.setFromEuler(e);
     m.compose(v.set(hx, hy, hz), q, esc.set(tam, tam * 0.6, tam));
@@ -471,7 +475,7 @@ export function crearPrado() {
       e.set(-0.42 - rand() * 0.25, giro + h * 2.4 + rand() * 0.6, 0, 'YXZ');
       q.setFromEuler(e);
       // Escala Y = fracción de enganche (ver peso del viento en hojas).
-      m.compose(v.set(x, altura * fraccion, z), q, esc.set(1.35, fraccion, 1.35));
+      m.compose(v.set(x, sueloFlor - 0.4 + altura * fraccion, z), q, esc.set(1.35, fraccion, 1.35));
       hojas.setMatrixAt(idxHoja++, m);
     }
     // Sépalos: hojitas verdes bajo la cabeza, siguiendo su cabeceo.
@@ -507,7 +511,7 @@ export function crearPrado() {
     const alto = 2.2 + rand() * 4.6;
     e.set((rand() - 0.5) * 0.35, rand() * Math.PI, (rand() - 0.5) * 0.35);
     q.setFromEuler(e);
-    m.compose(v.set(x, 0, z), q, esc.set(1.5 + rand() * 1.3, alto, 1));
+    m.compose(v.set(x, alturaSuelo(x, z) - 0.3, z), q, esc.set(1.5 + rand() * 1.3, alto, 1));
     hierba.setMatrixAt(i, m);
     col.setHSL(0.29 + rand() * 0.06, 0.55, 0.3 + rand() * 0.2);
     hierba.setColorAt(i, col);
@@ -526,7 +530,7 @@ export function crearPrado() {
   const gotasPos = new Float32Array(N_GOTAS * 3);
   for (let i = 0; i < N_GOTAS; i++) {
     const [gx, gz] = puntoCercaRuta(rand, 3, 46);
-    const gy = 1.5 + rand() * 4.5;
+    const gy = alturaSuelo(gx, gz) + 1.2 + rand() * 4.2;
     m.compose(v.set(gx, gy, gz), q.identity(), esc.setScalar(0.7 + rand() * 1.6));
     gotas.setMatrixAt(i, m);
     gotasPos.set([gx, gy, gz], i * 3);
@@ -658,7 +662,7 @@ export function crearPrado() {
     const banco = new THREE.Mesh(new THREE.CircleGeometry(16 + rand() * 22, 24), bancoMat);
     banco.rotation.x = -Math.PI / 2;
     const [bx, bz] = puntoCercaRuta(rand, 10, 80);
-    banco.position.set(bx, 1.2 + rand() * 2.2, bz);
+    banco.position.set(bx, alturaSuelo(bx, bz) + 1.1 + rand() * 2.0, bz);
     banco.renderOrder = 4;
     bancos.add(banco);
   }
@@ -731,10 +735,11 @@ export function crearPrado() {
     sombrasFalsas.forEach(([x, z, rx, rz, altura], i) => {
       const largo = Math.min(altura * 0.55, 30);
       e.set(0, giroSombra, 0); q.setFromEuler(e);
-      m.compose(v.set(x + 0.57 * largo * 0.62, 0.05, z + 0.83 * largo * 0.62), q,
+      const sx = x + 0.57 * largo * 0.62, sz = z + 0.83 * largo * 0.62;
+      m.compose(v.set(sx, alturaSuelo(sx, sz) + 0.1, sz), q,
         esc.set(rx + largo * 0.72, 1, rz));
       proyectadas.setMatrixAt(i, m);
-      m.compose(v.set(x, 0.07, z), q.identity(), esc.set(rx * 0.66, 1, rz * 0.66));
+      m.compose(v.set(x, alturaSuelo(x, z) + 0.14, z), q.identity(), esc.set(rx * 0.66, 1, rz * 0.66));
       contacto.setMatrixAt(i, m);
     });
     proyectadas.renderOrder = 1;
@@ -1040,7 +1045,7 @@ export function crearPrado() {
 
   // --- La casa de campo (hito de la recta este: se pasa junto a ella) ---
   const casa = new THREE.Group();
-  casa.position.set(24, 0, 34);
+  casa.position.set(24, alturaSuelo(24, 34) - 0.5, 34);
   casa.rotation.y = -0.1;
   caja(casa, matPiedra, 35, 2.4, 27, 0, 1.2, 0); // cimiento
   caja(casa, matPared, 34, 15, 26, 0, 9.9, 0); // muros (hasta y=17,4)
@@ -1085,11 +1090,11 @@ export function crearPrado() {
     prado.add(sprite);
     humo.push(sprite);
   }
-  const chimeneaPos = new THREE.Vector3(24 - 9, 31.5, 34 - 6);
+  const chimeneaPos = new THREE.Vector3(24 - 9, 31.0, 34 - 6);
 
   // --- El cobertizo (hito de la recta oeste: se pasa sobre su borde) ---
   const cobertizo = new THREE.Group();
-  cobertizo.position.set(-160, 0, -145);
+  cobertizo.position.set(-160, alturaSuelo(-160, -145) - 0.45, -145);
   cobertizo.rotation.y = 0.5;
   caja(cobertizo, matMadera, 26, 10, 19, 0, 5, 0);
   tejado(cobertizo, 29, 5.5, 22, 10, matTejas, matMadera);
@@ -1250,16 +1255,17 @@ export function crearPrado() {
   let idxRama = 0, idxCopa = 0, idxRaiz = 0;
   arboles.forEach(([x, z, altura, radioCopa], indiceArbol) => {
     const grosor = 2.6 + altura * 0.045;
+    const sueloArbol = alturaSuelo(x, z);
     e.set((rand() - 0.5) * 0.06, rand() * Math.PI, (rand() - 0.5) * 0.06);
     q.setFromEuler(e);
-    m.compose(v.set(x, 0, z), q, esc.set(grosor, altura * 0.62, grosor));
+    m.compose(v.set(x, sueloArbol - 0.7, z), q, esc.set(grosor, altura * 0.62, grosor));
     troncos.setMatrixAt(indiceArbol, m);
     // Raíces que asoman y se hunden en el suelo.
     for (let r2 = 0; r2 < RAICES; r2++) {
       const angR = (r2 / RAICES) * Math.PI * 2 + rand() * 0.7;
       const dirRaiz = new THREE.Vector3(Math.cos(angR), -0.38, Math.sin(angR)).normalize();
       q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dirRaiz);
-      m.compose(v.set(x + Math.cos(angR) * grosor * 0.55, grosor * 0.85,
+      m.compose(v.set(x + Math.cos(angR) * grosor * 0.55, sueloArbol + grosor * 0.7,
         z + Math.sin(angR) * grosor * 0.55), q,
         esc.set(grosor * 0.62, grosor * (2 + rand() * 1.1), grosor * 0.62));
       raices.setMatrixAt(idxRaiz++, m);
@@ -1271,7 +1277,7 @@ export function crearPrado() {
       const dir = new THREE.Vector3(
         Math.sin(inclinacion) * Math.cos(angR), Math.cos(inclinacion),
         Math.sin(inclinacion) * Math.sin(angR));
-      const base = new THREE.Vector3(x, altura * (0.44 + rand() * 0.14), z);
+      const base = new THREE.Vector3(x, sueloArbol + altura * (0.44 + rand() * 0.14), z);
       const largoRama = altura * (0.3 + rand() * 0.1);
       q.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
       m.compose(base, q, esc.set(grosor * 0.5, largoRama, grosor * 0.5));
@@ -1296,7 +1302,7 @@ export function crearPrado() {
       const distB = esCentro ? 0 : radioCopa * 0.34;
       const bx = x + Math.cos(angB) * distB;
       const bz = z + Math.sin(angB) * distB;
-      const by = altura * (esCentro ? 0.82 : 0.72 + rand() * 0.16);
+      const by = sueloArbol + altura * (esCentro ? 0.82 : 0.72 + rand() * 0.16);
       const tamB = radioCopa * (esCentro ? 0.56 : 0.4);
       e.set(rand() * 3, rand() * 3, rand() * 3); q.setFromEuler(e);
       m.compose(v.set(bx, by, bz), q, esc.set(tamB, tamB * 0.8, tamB));
@@ -1317,7 +1323,7 @@ export function crearPrado() {
       const capa = 0.42 + 0.58 * Math.pow(rand(), 0.6);
       const tx = x + Math.cos(angT) * rHoriz * radioCopa * capa;
       const tz = z + Math.sin(angT) * rHoriz * radioCopa * capa;
-      const ty = Math.max(altura * 0.5,
+      const ty = sueloArbol + Math.max(altura * 0.5,
         altura * 0.8 + u * radioCopa * 0.64 * capa);
       const tamT = radioCopa * (0.34 + rand() * 0.24);
       // Tinte: variación por tarjeta y lado del sol más cálido/claro.
@@ -1365,7 +1371,7 @@ export function crearPrado() {
     }), '0.34', '1.0', { cabeceo: '0.15' }), N_MANZANAS);
   for (let i = 0; i < N_MANZANAS; i++) {
     const angM = rand() * Math.PI * 2, distM = 6 + rand() * 9;
-    m.compose(v.set(8 + Math.cos(angM) * distM, 26 + rand() * 13, 18 + Math.sin(angM) * distM),
+    m.compose(v.set(8 + Math.cos(angM) * distM, alturaSuelo(8, 18) + 26 + rand() * 13, 18 + Math.sin(angM) * distM),
       q.identity(), esc.setScalar(0.8 + rand() * 0.6));
     manzanas.setMatrixAt(i, m);
   }
@@ -1390,8 +1396,10 @@ export function crearPrado() {
       const t = i / N;
       const p = curvaS.getPoint(t), tang = curvaS.getTangent(t);
       const nx = -tang.z, nz = tang.x;
-      posiciones.push(p.x + nx * ancho / 2, 0.07, p.z + nz * ancho / 2,
-        p.x - nx * ancho / 2, 0.07, p.z - nz * ancho / 2);
+      const ax = p.x + nx * ancho / 2, az = p.z + nz * ancho / 2;
+      const bx2 = p.x - nx * ancho / 2, bz2 = p.z - nz * ancho / 2;
+      posiciones.push(ax, alturaSuelo(ax, az) + 0.09, az,
+        bx2, alturaSuelo(bx2, bz2) + 0.09, bz2);
       uvs.push(0, t * 8, 1, t * 8);
       if (i < N) {
         const a = i * 2;
@@ -1428,9 +1436,10 @@ export function crearPrado() {
     for (let i = 0; i <= n; i++) {
       postesValla.push([x1 + (x2 - x1) * i / n, z1 + (z2 - z1) * i / n]);
     }
+    const sueloMedio = (alturaSuelo(x1, z1) + alturaSuelo(x2, z2)) / 2;
     [5.6, 3.2].forEach((y) => {
       const rail = caja(prado, matMadera, largo, 0.55, 0.4,
-        (x1 + x2) / 2, y, (z1 + z2) / 2, -Math.atan2(z2 - z1, x2 - x1));
+        (x1 + x2) / 2, sueloMedio + y, (z1 + z2) / 2, -Math.atan2(z2 - z1, x2 - x1));
       rail.rotation.z = 0;
     });
   }
@@ -1447,28 +1456,28 @@ export function crearPrado() {
     matMadera, postesValla.length);
   postesValla.forEach(([x, z], i) => {
     e.set(0, rand() * 0.4, (rand() - 0.5) * 0.05); q.setFromEuler(e);
-    m.compose(v.set(x, 3.5, z), q, esc.set(1, 1, 1));
+    m.compose(v.set(x, alturaSuelo(x, z) + 3.1, z), q, esc.set(1, 1, 1));
     postes.setMatrixAt(i, m);
   });
   prado.add(postes);
-  caja(prado, matMadera, 1.6, 9.5, 1.6, 80, 4.75, 25.5);
-  caja(prado, matMadera, 1.6, 9.5, 1.6, 80, 4.75, 36.5);
+  caja(prado, matMadera, 1.6, 9.5, 1.6, 80, alturaSuelo(80, 25.5) + 4.3, 25.5);
+  caja(prado, matMadera, 1.6, 9.5, 1.6, 80, alturaSuelo(80, 36.5) + 4.3, 36.5);
 
   // Macetas junto a la puerta y regadera gigante en el jardín.
   const matTerracota = new THREE.MeshStandardMaterial({ color: 0xb45a38, roughness: 0.9 });
   [[45, 27], [45, 41], [47, 34]].forEach(([x, z]) => {
     const maceta = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 1.6, 3.4, 14), matTerracota);
-    maceta.position.set(x, 1.7, z);
+    maceta.position.set(x, alturaSuelo(x, z) + 1.45, z);
     prado.add(maceta);
     const planta = new THREE.Mesh(new THREE.IcosahedronGeometry(2.3, 1),
       new THREE.MeshStandardMaterial({ color: 0x3f8a36, roughness: 1, flatShading: true }));
-    planta.position.set(x, 4.6, z);
+    planta.position.set(x, alturaSuelo(x, z) + 4.35, z);
     planta.scale.y = 0.75;
     prado.add(planta);
     sombraFalsa(x, z, 3.4, 3.4, 5);
   });
   const regadera = new THREE.Group();
-  regadera.position.set(46, 0, 52);
+  regadera.position.set(46, alturaSuelo(46, 52) - 0.15, 52);
   regadera.rotation.y = -0.7;
   const matMetalVerde = new THREE.MeshStandardMaterial({
     color: 0x4a7d5a, metalness: 0.55, roughness: 0.45, envMapIntensity: 0.8,
@@ -1491,21 +1500,21 @@ export function crearPrado() {
       envMapIntensity: 2.4, transparent: true, opacity: 0.92,
     }));
   charco.rotation.x = -Math.PI / 2;
-  charco.position.set(-16, 0.09, -58);
+  charco.position.set(-16, alturaSuelo(-16, -58) + 0.09, -58);
   charco.scale.set(1.25, 0.85, 1);
   prado.add(charco);
   const nenufares = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 14),
     new THREE.MeshStandardMaterial({ color: 0x3d7a33, roughness: 0.8, side: THREE.DoubleSide }), 7);
   for (let i = 0; i < 7; i++) {
     e.set(-Math.PI / 2, 0, rand() * 3); q.setFromEuler(e);
-    m.compose(v.set(-16 + (rand() - 0.5) * 15, 0.16, -58 + (rand() - 0.5) * 10),
+    m.compose(v.set(-16 + (rand() - 0.5) * 15, alturaSuelo(-16, -58) + 0.16, -58 + (rand() - 0.5) * 10),
       q, esc.setScalar(1.1 + rand() * 0.9));
     nenufares.setMatrixAt(i, m);
   }
   prado.add(nenufares);
   const florCharco = new THREE.Mesh(new THREE.IcosahedronGeometry(0.8, 1),
     new THREE.MeshStandardMaterial({ color: 0xff9ec4, roughness: 0.6, flatShading: true }));
-  florCharco.position.set(-13, 0.7, -55);
+  florCharco.position.set(-13, alturaSuelo(-13, -55) + 0.7, -55);
   prado.add(florCharco);
 
   // --- Piedras, tréboles y hojas caídas (instancing) ---
@@ -1524,7 +1533,7 @@ export function crearPrado() {
     const grande = i < 34; // peñascos de referencia cerca del recorrido
     const tam = grande ? 2.6 + rand() * 2.6 : 0.4 + Math.pow(rand(), 2) * 1.7;
     e.set(rand() * 3, rand() * 3, rand() * 3); q.setFromEuler(e);
-    m.compose(v.set(x, tam * 0.32, z), q, esc.set(tam, tam * (0.55 + rand() * 0.3), tam * (0.8 + rand() * 0.4)));
+    m.compose(v.set(x, alturaSuelo(x, z) + tam * 0.2, z), q, esc.set(tam, tam * (0.55 + rand() * 0.3), tam * (0.8 + rand() * 0.4)));
     piedras.setMatrixAt(i, m);
     // Gris con musgo: mezcla de gris y verde según azar.
     col.setHSL(0.22 + rand() * 0.08, rand() * 0.32, 0.3 + rand() * 0.22);
@@ -1541,7 +1550,7 @@ export function crearPrado() {
     const [x, z] = rand() < 0.8
       ? puntoCercaRuta(rand, 2, 48)
       : [-320 + rand() * 640, -320 + rand() * 840];
-    m.compose(v.set(x, 0.32, z), q.identity(),
+    m.compose(v.set(x, alturaSuelo(x, z) + 0.22, z), q.identity(),
       esc.set(1 + rand(), 0.55, 1 + rand()));
     treboles.setMatrixAt(i, m);
     col.setHSL(0.31 + rand() * 0.04, 0.6, 0.22 + rand() * 0.14);
@@ -1557,7 +1566,8 @@ export function crearPrado() {
     const [ax, az] = arboles[Math.floor(rand() * arboles.length)];
     const ang = rand() * Math.PI * 2, radio = Math.pow(rand(), 0.6) * 20;
     e.set(-Math.PI / 2 + (rand() - 0.5) * 0.4, 0, rand() * Math.PI); q.setFromEuler(e);
-    m.compose(v.set(ax + Math.cos(ang) * radio, 0.1 + rand() * 0.12, az + Math.sin(ang) * radio),
+    const hx2 = ax + Math.cos(ang) * radio, hz2 = az + Math.sin(ang) * radio;
+    m.compose(v.set(hx2, alturaSuelo(hx2, hz2) + 0.08 + rand() * 0.1, hz2),
       q, esc.setScalar(0.7 + rand() * 1.1));
     hojasCaidas.setMatrixAt(i, m);
     col.setHSL(0.05 + rand() * 0.09, 0.72, 0.32 + rand() * 0.2);
@@ -1625,7 +1635,7 @@ export function crearPrado() {
 
   // --- Casa de piedra (segunda casa, al noreste) ---
   const casaPiedra = new THREE.Group();
-  casaPiedra.position.set(HITOS[2].x, 0, HITOS[2].z);
+  casaPiedra.position.set(HITOS[2].x, alturaSuelo(HITOS[2].x, HITOS[2].z) - 0.5, HITOS[2].z);
   casaPiedra.rotation.y = 0.35;
   caja(casaPiedra, matPiedra, 38, 18, 30, 0, 9, 0);
   tejado(casaPiedra, 42, 13, 34, 18, matTejasOscuras, matPiedra);
@@ -1654,7 +1664,7 @@ export function crearPrado() {
 
   // Tendedero con ropa que ondea al viento, junto a la casa de piedra.
   const tendedero = new THREE.Group();
-  tendedero.position.set(HITOS[2].x - 34, 0, HITOS[2].z + 26);
+  tendedero.position.set(HITOS[2].x - 34, alturaSuelo(HITOS[2].x - 34, HITOS[2].z + 26) - 0.25, HITOS[2].z + 26);
   tendedero.rotation.y = 0.5;
   [[-13, 0], [13, 0]].forEach(([x]) => caja(tendedero, matMadera, 0.7, 10, 0.7, x, 5, 0));
   const cuerda = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 26, 5),
@@ -1674,7 +1684,7 @@ export function crearPrado() {
 
   // --- Molino de viento (hito del norte, aspas girando) ---
   const molino = new THREE.Group();
-  molino.position.set(HITOS[3].x, 0, HITOS[3].z);
+  molino.position.set(HITOS[3].x, alturaSuelo(HITOS[3].x, HITOS[3].z) - 0.6, HITOS[3].z);
   const torre = new THREE.Mesh(new THREE.CylinderGeometry(9, 13, 44, 18), matPiedra);
   torre.position.y = 22;
   molino.add(torre);
@@ -1741,7 +1751,7 @@ export function crearPrado() {
 
   // --- Tractor rojo con remolque (hito del oeste) ---
   const tractor = new THREE.Group();
-  tractor.position.set(HITOS[4].x, 0, HITOS[4].z);
+  tractor.position.set(HITOS[4].x, alturaSuelo(HITOS[4].x, HITOS[4].z) - 0.22, HITOS[4].z);
   tractor.rotation.y = -0.25; // morro hacia el sur, de perfil al vuelo
   // Capó y cuerpo.
   caja(tractor, matRojoTractor, 7.5, 5.5, 13, 0, 7.6, -6);
@@ -1898,7 +1908,7 @@ export function crearPrado() {
 
   // --- Estanque grande con puente (hito del sur) ---
   const estanque = new THREE.Group();
-  estanque.position.set(HITOS[6].x, 0, HITOS[6].z);
+  estanque.position.set(HITOS[6].x, alturaSuelo(HITOS[6].x, HITOS[6].z), HITOS[6].z);
   const orilla = new THREE.Mesh(new THREE.CircleGeometry(1, 44),
     new THREE.MeshStandardMaterial({ color: 0xc2a878, roughness: 1 }));
   orilla.rotation.x = -Math.PI / 2;
@@ -2024,7 +2034,7 @@ export function crearPrado() {
       const z = cz + (rand() - 0.5) * largo;
       e.set((rand() - 0.5) * 0.18, rand() * Math.PI, (rand() - 0.5) * 0.18);
       q.setFromEuler(e);
-      m.compose(v.set(x, 0, z), q,
+      m.compose(v.set(x, alturaSuelo(x, z) - 0.25, z), q,
         esc.set(3.4 + rand() * 1.6, alto * (0.8 + rand() * 0.45), 1));
       inst.setMatrixAt(i, m);
       col.setHex(rand() < 0.6 ? colorBase : colorPunta)
@@ -2112,7 +2122,7 @@ export function crearPrado() {
   }
   prado.add(colinas);
 
-  function animar(t, posJugador, quatJugador) {
+  function animar(t, posJugador, quatJugador, dt) {
     uniformesAire.uTiempo.value = t;
     uniformesViento.uTiempo.value = t;
     // Viento base con ráfagas: calma relativa y empujones periódicos
@@ -2162,7 +2172,8 @@ export function crearPrado() {
       sprite.scale.set(tam, tam, 1);
       sprite.material.opacity = 0.26 * Math.sin(Math.PI * f);
     });
-    insectos.animar(t, posJugador, quatJugador);
+    aplicarDensidades(t);
+    insectos.animar(t, posJugador, quatJugador, dt);
   }
 
   // Calidad adaptativa: nivel 0 completo, 1 recorte suave, 2 mínimo.
@@ -2171,6 +2182,37 @@ export function crearPrado() {
   // estructura (casas, troncos, flores, núcleo de copa). La hierba está
   // ordenada cerca->lejos del recorrido y las tarjetas de copa van
   // mezcladas, así .count conserva lo cercano / reparte el recorte.
+  // Densidades objetivo por nivel y densidades actuales: las actuales
+  // se acercan a las objetivo poco a poco en animar() (transición de
+  // ~4 s), para que las copas/hierba no cambien de golpe cuando el
+  // framerate oscila. Estabilidad visual antes que distancia.
+  const densidades = [
+    { inst: null, total: 0, actual: 1, objetivo: 1 }, // hojas de copa
+    { inst: null, total: 0, actual: 1, objetivo: 1 }, // hierba
+    { inst: null, total: 0, actual: 1, objetivo: 1 }, // trigo
+    { inst: null, total: 0, actual: 1, objetivo: 1 }, // lavanda
+    { inst: null, total: 0, actual: 1, objetivo: 1 }, // girasoles
+    { inst: null, total: 0, actual: 1, objetivo: 1 }, // juncos
+    { inst: null, total: 0, actual: 1, objetivo: 1 }, // espadañas
+  ];
+  densidades[0].inst = hojasArbol; densidades[0].total = totalHojasArbol;
+  densidades[1].inst = hierba; densidades[1].total = N_HIERBA;
+  densidades[2].inst = campoTrigo; densidades[2].total = campoTrigo.userData.total;
+  densidades[3].inst = campoLavanda; densidades[3].total = campoLavanda.userData.total;
+  densidades[4].inst = campoGirasoles; densidades[4].total = campoGirasoles.userData.total;
+  densidades[5].inst = juncos; densidades[5].total = N_JUNCOS;
+  densidades[6].inst = espadanas; densidades[6].total = N_JUNCOS;
+  let ultimoTCalidad = 0;
+  function aplicarDensidades(t) {
+    const dt = Math.min(0.1, Math.max(0, t - ultimoTCalidad));
+    ultimoTCalidad = t;
+    const k = 1 - Math.exp(-dt * 0.55); // ~4 s de transición completa
+    densidades.forEach((d) => {
+      d.actual += (d.objetivo - d.actual) * k;
+      d.inst.count = Math.max(1, Math.floor(d.total * d.actual));
+    });
+  }
+
   function setCalidad(nivel) {
     const n = THREE.MathUtils.clamp(nivel, 0, 2);
     const fraccion = (inst, total, f) => {
@@ -2185,20 +2227,71 @@ export function crearPrado() {
     bancos.visible = n < 2;
     humo.forEach((sprite, i) => { sprite.visible = n < 2 || i % 2 === 0; });
     humoTractor.forEach((sprite, i) => { sprite.visible = n < 2 || i % 2 === 0; });
-    // Densidad vegetal: hojas de copa, hierba, campos y juncos.
-    fraccion(hojasArbol, totalHojasArbol, n === 0 ? 1 : n === 1 ? 0.62 : 0.34);
-    fraccion(hierba, N_HIERBA, n === 0 ? 1 : n === 1 ? 0.68 : 0.4);
-    [campoTrigo, campoLavanda, campoGirasoles].forEach((campoInst) => {
-      fraccion(campoInst, campoInst.userData.total, n === 0 ? 1 : n === 1 ? 0.65 : 0.36);
-    });
-    const fJuncos = n === 0 ? 1 : n === 1 ? 0.7 : 0.42;
-    fraccion(juncos, N_JUNCOS, fJuncos);
-    fraccion(espadanas, N_JUNCOS, fJuncos);
+    // Densidad vegetal: solo se fija el objetivo; animar() interpola.
+    // Recortes más suaves que antes (las ramas no deben «cambiar»).
+    densidades[0].objetivo = n === 0 ? 1 : n === 1 ? 0.8 : 0.55;
+    densidades[1].objetivo = n === 0 ? 1 : n === 1 ? 0.78 : 0.52;
+    densidades[2].objetivo = densidades[3].objetivo = densidades[4].objetivo =
+      n === 0 ? 1 : n === 1 ? 0.75 : 0.48;
+    densidades[5].objetivo = densidades[6].objetivo =
+      n === 0 ? 1 : n === 1 ? 0.8 : 0.55;
     fraccion(gotas, N_GOTAS, n === 0 ? 1 : n === 1 ? 0.6 : 0.3);
     fraccion(treboles, N_TREBOLES, n === 0 ? 1 : n === 1 ? 0.55 : 0.25);
     fraccion(hojasCaidas, N_HOJAS, n === 0 ? 1 : n === 1 ? 0.55 : 0.22);
     insectos.setCalidad(n);
   }
 
-  return { grupo: prado, animar, setCalidad };
+  // --- Colisionables para las bolas de pintura ---
+  // Esferas y cajas aproximadas de los hitos y árboles: basta para que
+  // la mancha caiga sobre la superficie que se ve, sin raycast contra
+  // miles de instancias. Devuelve {punto, normal} o null.
+  const colisionables = [
+    { tipo: 'caja', x: 24, y: 10, z: 34, hx: 19, hy: 19, hz: 15, giro: -0.1 }, // casa
+    { tipo: 'caja', x: -160, y: 7, z: -145, hx: 15, hy: 12, hz: 12, giro: 0.5 }, // cobertizo
+    { tipo: 'caja', x: HITOS[2].x, y: 12, z: HITOS[2].z, hx: 22, hy: 20, hz: 18, giro: 0.35 },
+    { tipo: 'esfera', x: HITOS[3].x, y: 26, z: HITOS[3].z, r: 17 }, // molino
+    { tipo: 'caja', x: HITOS[4].x, y: 8, z: HITOS[4].z + 6, hx: 9, hy: 11, hz: 24, giro: -0.25 }, // tractor
+    { tipo: 'esfera', x: 46, y: 4, z: 52, r: 6 }, // regadera
+  ];
+  arboles.forEach(([x, z, altura, radioCopa]) => {
+    const sueloArbol = alturaSuelo(x, z);
+    colisionables.push({ tipo: 'esfera', x, y: sueloArbol + altura * 0.8, z, r: radioCopa * 0.92 });
+    colisionables.push({ tipo: 'esfera', x, y: sueloArbol + altura * 0.3, z, r: 3.4 }); // tronco
+  });
+  const _normal = new THREE.Vector3();
+  function impactoPintura(p) {
+    for (const c of colisionables) {
+      if (c.tipo === 'esfera') {
+        const dx = p.x - c.x, dy = p.y - c.y, dz = p.z - c.z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < c.r * c.r) {
+          const d = Math.sqrt(d2) || 1;
+          _normal.set(dx / d, dy / d, dz / d);
+          return {
+            punto: new THREE.Vector3(c.x + _normal.x * c.r, c.y + _normal.y * c.r, c.z + _normal.z * c.r),
+            normal: _normal.clone(),
+          };
+        }
+      } else {
+        const cos = Math.cos(-c.giro), sin = Math.sin(-c.giro);
+        const lx0 = p.x - c.x, lz0 = p.z - c.z;
+        const lx = lx0 * cos - lz0 * sin, lz = lx0 * sin + lz0 * cos;
+        const ly = p.y - c.y;
+        if (Math.abs(lx) < c.hx && Math.abs(ly) < c.hy && Math.abs(lz) < c.hz) {
+          // Normal por la cara más cercana en espacio local.
+          const px = c.hx - Math.abs(lx), py = c.hy - Math.abs(ly), pz = c.hz - Math.abs(lz);
+          let nl;
+          if (px < py && px < pz) nl = [Math.sign(lx) || 1, 0, 0];
+          else if (py < pz) nl = [0, Math.sign(ly) || 1, 0];
+          else nl = [0, 0, Math.sign(lz) || 1];
+          const cosG = Math.cos(c.giro), sinG = Math.sin(c.giro);
+          _normal.set(nl[0] * cosG - nl[2] * sinG, nl[1], nl[0] * sinG + nl[2] * cosG).normalize();
+          return { punto: p.clone().addScaledVector(_normal, 0.25), normal: _normal.clone() };
+        }
+      }
+    }
+    return null;
+  }
+
+  return { grupo: prado, animar, setCalidad, impactoPintura, insectos };
 }

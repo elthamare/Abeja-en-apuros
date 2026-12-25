@@ -3,6 +3,7 @@ import { crearAbeja } from './abeja.js';
 import { crearPrado } from './prado.js';
 import { crearCamino } from './camino.js';
 import { crearSonido } from './sonido.js';
+import { crearPintura, COLOR_IZQUIERDA, COLOR_DERECHA } from './pintura.js';
 
 // Abeja en apuros V0: vuelo sobre raíles en WebXR (Quest 3) con fallback
 // de escritorio. Rig de vuelo -> cámara del visor dentro (mirada libre).
@@ -23,7 +24,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.getElementById('app').appendChild(renderer.domElement);
 
 const escena = new THREE.Scene();
-escena.fog = new THREE.Fog(0xf2a56b, 60, 470); // niebla cálida de atardecer
+escena.fog = new THREE.Fog(0xf2a56b, 55, 430); // niebla cálida: oculta el límite de dibujo
 
 // envMap procedural (gradiente atardecer equirectangular en canvas):
 // reflejos coherentes en rocío, ojos, alas y pétalos sin HDR externo.
@@ -53,7 +54,7 @@ function crearEnvMap() {
 }
 escena.environment = crearEnvMap();
 
-const camara = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 1500);
+const camara = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 1200);
 
 // Rig: sigue el camino; la cámara (visor) va dentro con mirada libre.
 const rig = new THREE.Group();
@@ -65,6 +66,8 @@ camara.position.set(0, 0.55, 0.35);
 
 const prado = crearPrado();
 escena.add(prado.grupo);
+const pintura = crearPintura(prado, () => sonido.salpicadura());
+escena.add(pintura.grupo);
 const camino = crearCamino();
 const sonido = crearSonido();
 
@@ -137,6 +140,38 @@ const cartel = crearCartel();
 cartel.mesh.position.set(0, 1.15, -3.2);
 rig.add(cartel.mesh);
 
+// Estelas de velocidad alrededor de la cámara: sensación de motion
+// blur sin postproceso estéreo (inviable en Quest sin romper el
+// framerate). Puntos alargados que pasan junto a ti en maniobras.
+const N_ESTELAS = 130;
+const posEstelas = new Float32Array(N_ESTELAS * 3);
+for (let i = 0; i < N_ESTELAS; i++) {
+  const ang = Math.random() * Math.PI * 2;
+  const radio = 2.2 + Math.random() * 5;
+  posEstelas[i * 3] = Math.cos(ang) * radio;
+  posEstelas[i * 3 + 1] = Math.sin(ang) * radio * 0.7;
+  posEstelas[i * 3 + 2] = -Math.random() * 26;
+}
+const geoEstelas = new THREE.BufferGeometry();
+geoEstelas.setAttribute('position', new THREE.BufferAttribute(posEstelas, 3));
+const matEstelas = new THREE.PointsMaterial({
+  color: 0xffe6c4, size: 0.14, transparent: true, opacity: 0,
+  depthWrite: false, blending: THREE.AdditiveBlending,
+});
+const estelas = new THREE.Points(geoEstelas, matEstelas);
+estelas.frustumCulled = false;
+rig.add(estelas);
+function actualizarEstelas(dt, velocidad, intensidad) {
+  const avance = velocidad * dt * 1.6;
+  for (let i = 0; i < N_ESTELAS; i++) {
+    posEstelas[i * 3 + 2] += avance;
+    if (posEstelas[i * 3 + 2] > 2) posEstelas[i * 3 + 2] -= 28;
+  }
+  geoEstelas.attributes.position.needsUpdate = true;
+  const objetivo = Math.max(0, (velocidad - 9) / 7) * 0.35 + intensidad * 0.3;
+  matEstelas.opacity += (Math.min(0.5, objetivo) - matEstelas.opacity) * Math.min(1, dt * 3);
+}
+
 // --- Estado del vuelo ---
 let volando = false;
 let distancia = camino.inicioU * camino.longitud; // salida junto a la casa
@@ -159,9 +194,97 @@ function empezarVuelo() {
   sonido.asegurar();
   sonido.iniciarMusica();
   sonido.zumbido(1.8, 12); // zumbido corto de despegue
-  cartel.mostrar('🐝 Abeja en apuros', 'Mira alrededor · disfruta del vuelo', 4.5);
+  cartel.mostrar('🐝 Abeja en apuros', 'Dispara pintura con ambos gatillos', 4.5);
   hud.textContent = '🐝 La casa del prado · mira alrededor';
   hud.classList.add('visible');
+}
+
+// --- Disparo de pintura con ambos mandos ---
+// Un color por mano (rosa izquierda, cian derecha), línea de apuntado
+// fina y tenue que se desvanece, gatillo para disparar (mantener =
+// ráfaga suave) y temblor leve de cámara al disparar.
+let retroceso = 0;
+const velocidadVuelo = new THREE.Vector3();
+const _origen = new THREE.Vector3(), _direccion = new THREE.Vector3(),
+  _cuat = new THREE.Quaternion();
+function dispararDesde(objeto, color) {
+  objeto.getWorldPosition(_origen);
+  objeto.getWorldQuaternion(_cuat);
+  _direccion.set(0, 0, -1).applyQuaternion(_cuat);
+  pintura.disparar(_origen.clone().addScaledVector(_direccion, 0.4),
+    _direccion.clone(), color, velocidadVuelo);
+  sonido.disparo();
+  retroceso = Math.min(1, retroceso + 0.55);
+}
+function lineaApuntado(color) {
+  // Línea corta con degradado a transparente (colores de vértice con
+  // blending aditivo): se intuye dónde apuntas sin definirlo demasiado.
+  const geo = new THREE.BufferGeometry();
+  const puntos = [];
+  const colores = [];
+  const SEG = 12, LARGO = 17;
+  for (let i = 0; i <= SEG; i++) {
+    const f = i / SEG;
+    puntos.push(0, 0, -f * LARGO);
+    const brillo = Math.pow(1 - f, 1.8) * 0.5;
+    colores.push(color.r * brillo, color.g * brillo, color.b * brillo);
+  }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(puntos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colores, 3));
+  const linea = new THREE.Line(geo, new THREE.LineBasicMaterial({
+    vertexColors: true, transparent: true, opacity: 0.55,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  linea.frustumCulled = false;
+  // Puntero suave al final de la línea.
+  const punto = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8),
+    new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity: 0.4, depthWrite: false,
+    }));
+  punto.position.z = -LARGO;
+  linea.add(punto);
+  return linea;
+}
+const mandos = [];
+for (let i = 0; i < 2; i++) {
+  const mando = renderer.xr.getController(i);
+  const estadoMando = {
+    mando, color: i === 0 ? COLOR_IZQUIERDA : COLOR_DERECHA,
+    fuente: null, enfriamiento: 0, linea: null,
+  };
+  mando.addEventListener('connected', (ev) => {
+    estadoMando.fuente = ev.data;
+    const esIzquierda = ev.data.handedness === 'left';
+    estadoMando.color = esIzquierda ? COLOR_IZQUIERDA : COLOR_DERECHA;
+    if (estadoMando.linea) mando.remove(estadoMando.linea);
+    estadoMando.linea = lineaApuntado(estadoMando.color);
+    mando.add(estadoMando.linea);
+    // Bolita de pintura en la mano, del color que dispara.
+    const bolita = new THREE.Mesh(new THREE.SphereGeometry(0.055, 12, 9),
+      new THREE.MeshStandardMaterial({
+        color: estadoMando.color, emissive: estadoMando.color,
+        emissiveIntensity: 0.6, roughness: 0.3,
+      }));
+    bolita.position.set(0, -0.02, -0.06);
+    mando.add(bolita);
+  });
+  mando.addEventListener('disconnected', () => { estadoMando.fuente = null; });
+  mando.addEventListener('selectstart', () => {
+    if (volando) dispararDesde(mando, estadoMando.color);
+  });
+  rig.add(mando);
+  mandos.push(estadoMando);
+}
+function actualizarMandos(dt) {
+  mandos.forEach((estadoMando) => {
+    estadoMando.enfriamiento -= dt;
+    const gamepad = estadoMando.fuente && estadoMando.fuente.gamepad;
+    if (volando && gamepad && gamepad.buttons[0] && gamepad.buttons[0].pressed
+        && estadoMando.enfriamiento <= 0) {
+      dispararDesde(estadoMando.mando, estadoMando.color);
+      estadoMando.enfriamiento = 0.24; // ráfaga suave manteniendo
+    }
+  });
 }
 
 // --- WebXR ---
@@ -201,11 +324,23 @@ btnVr.addEventListener('click', async () => {
 
 // --- Fallback escritorio: arrastrar para mirar ---
 let mirando = false, ultimoX = 0, ultimoY = 0, yaw = 0, pitch = 0;
+let clicT = 0, clicX = 0, clicY = 0;
 btnEscritorio.addEventListener('click', empezarVuelo);
 renderer.domElement.addEventListener('pointerdown', (ev) => {
   mirando = true; ultimoX = ev.clientX; ultimoY = ev.clientY;
+  clicT = performance.now(); clicX = ev.clientX; clicY = ev.clientY;
 });
-window.addEventListener('pointerup', () => { mirando = false; });
+window.addEventListener('pointerup', (ev) => {
+  mirando = false;
+  // Clic corto sin arrastrar = disparo de prueba en escritorio
+  // (mitad izquierda rosa, derecha cian, como las manos).
+  if (volando && !renderer.xr.isPresenting
+      && performance.now() - clicT < 260
+      && Math.hypot(ev.clientX - clicX, ev.clientY - clicY) < 7) {
+    dispararDesde(camara,
+      ev.clientX < window.innerWidth / 2 ? COLOR_IZQUIERDA : COLOR_DERECHA);
+  }
+});
 window.addEventListener('pointermove', (ev) => {
   if (!mirando || renderer.xr.isPresenting) return;
   yaw -= (ev.clientX - ultimoX) * 0.0035;
@@ -240,7 +375,9 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(reloj.getDelta(), 0.05);
   tiempo += dt;
   ajustarCalidad(dt);
-  prado.animar(tiempo, rig.position, rig.quaternion);
+  prado.animar(tiempo, rig.position, rig.quaternion, dt);
+  pintura.actualizar(dt);
+  actualizarMandos(dt);
 
   if (volando) {
     const u = (distancia / camino.longitud) % 1;
@@ -265,9 +402,12 @@ renderer.setAnimationLoop(() => {
       indiceHito = siguiente;
     }
     const pose = camino.poseEn(uNuevo, dt);
+    const posPrevia = rig.position.clone();
     rig.position.copy(pose.posicion);
     rig.quaternion.copy(pose.cuaternion);
+    if (dt > 0) velocidadVuelo.copy(pose.posicion).sub(posPrevia).divideScalar(dt);
     abeja.animar(dt, velocidad);
+    actualizarEstelas(dt, velocidad, camino.intensidadEn(uNuevo));
     // Viñeta según intensidad de la maniobra.
     const intensidad = camino.intensidadEn(uNuevo);
     vinetaObjetivo = intensidad * 0.55;
@@ -282,6 +422,16 @@ renderer.setAnimationLoop(() => {
   }
 
   vineta.material.opacity += (vinetaObjetivo - vineta.material.opacity) * Math.min(1, dt * 3.5);
+  // Temblor leve al disparar: sacudida pequeña que decae rápido.
+  if (retroceso > 0.001) {
+    const sacudida = retroceso * 0.0075;
+    rig.quaternion.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(
+      Math.sin(tiempo * 83) * sacudida,
+      Math.cos(tiempo * 71) * sacudida,
+      Math.sin(tiempo * 97) * sacudida * 0.7)));
+    rig.position.y += Math.sin(tiempo * 89) * retroceso * 0.02;
+    retroceso *= Math.exp(-dt * 9);
+  }
 
   if (!renderer.xr.isPresenting) {
     camara.rotation.order = 'YXZ';

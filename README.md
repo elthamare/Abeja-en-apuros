@@ -4,7 +4,7 @@ Juego VR para Meta Quest 3: vuelo sobre raíles montado en una abeja, a escala
 de insecto. Disfruta del vuelo y, en versiones siguientes, dispara flechas de
 colores a los bichos de cada bioma.
 
-## Estado: zona base ampliada (sin enemigos todavía)
+## Estado: zona base con disparo de pintura (sin enemigos todavía)
 
 La zona del prado es la base de todos los biomas siguientes, así que esta
 versión la deja completa y viva:
@@ -48,7 +48,35 @@ versión la deja completa y viva:
   que cierran la zona y oclusión falsa sin sombras dinámicas.
 - Mirada libre sentado; abeja siempre visible bajo ti como referencia.
 - Anti-mareo: banking físico anticipado y viñeta suave en el looping.
-- Sin enemigos ni disparos todavía: esta versión valida la zona base.
+- **Disparo de pintura con ambos mandos** (`js/pintura.js`): rosa con
+  la mano izquierda y cian con la derecha, gatillo para disparar
+  (mantener = ráfaga suave), línea de apuntado fina y tenue que se
+  desvanece, bolas con gravedad suave que **manchan** suelo, edificios,
+  árboles e insectos amigables (sin dañarlos; la mancha se va en ~14 s
+  en ellos y ~20 s en superficies), salpicadura de gotas, sonido de
+  disparo/chapoteo y temblor leve de cámara al disparar. En escritorio,
+  clic corto dispara (mitad izquierda rosa, derecha cian).
+- **Todo asentado en el suelo** (`js/terreno.js`): el suelo es un plano
+  segmentado con relieve suave y explanadas aplanadas bajo edificios,
+  estanque y charco; cada elemento (hierba, flores, árboles, casas,
+  vallas, senderos, sombras de contacto) se coloca a la altura real
+  del terreno en su punto con un pequeño enterrado. Antes el suelo
+  tenía relieve pero todo se colocaba a y=0 y flotaba.
+- **Insectos con más personalidad**: mariposas con dibujo de ala
+  (borde, lunares y ojo) que se posan en flores a descansar, libélulas
+  con cola segmentada y dos pares de alas iridiscentes que hacen
+  pasadas y se quedan suspendidas, abejas con vello, mejillas y
+  cestitas que frenan a inspeccionar flores, mariquitas con patitas
+  que caminan sobre el suelo real y saltamontes con ojos y antenas.
+- **Banking más presente**: inclinación en curvas amplificada ×2
+  (máx. 23,4° frente a 11,7°), suave y anticipada, sin picos.
+- **Estabilidad visual**: las densidades de copa/hierba/campos ya no
+  cambian de golpe con la calidad adaptativa; interpolan en ~4 s y
+  con recortes más suaves, y la niebla oculta el límite de dibujo.
+- **Motion blur**: no viable como postproceso estéreo en Quest sin
+  romper el framerate; se simula la sensación con viñeta en maniobras,
+  estelas de velocidad junto a la cámara y estela en las bolas.
+- Sin enemigos todavía: la pintura es para jugar y manchar el mundo.
 
 ### Vuelo del viaje y auditoría de tirones
 
@@ -69,8 +97,8 @@ real, picos en todo el circuito incluido el cierre (antes → después):
 | Longitud / duración | 743 m / ~65 s | **2.326 m / 182 s** | triple ✓ |
 | Yaw fuera del looping | 12,0 °/s | **11,8 °/s** | ≤20 ✓ |
 | Pitch fuera del looping | 5,6 °/s | **0,7 °/s** | ≤15 ✓ |
-| Roll (variación) | 4,7 °/s | **5,7 °/s** | ≤8 ✓ |
-| Inclinación máxima | 14,9° | **11,7°** | — |
+| Roll (variación) | 5,7 °/s | **11,4 °/s** suave, sin picos | gradual ✓ |
+| Inclinación máxima | 11,7° | **23,4°** | banking legible ✓ |
 | Aceleración longitudinal | 1,12 m/s² | **1,03 m/s²** | ≤1,2 ✓ |
 | Aceleración lateral | 2,58 m/s² | **2,27 m/s²** | — |
 | Aceleración angular fuera | 7,2 °/s² | **5,5 °/s²** | — |
@@ -120,17 +148,18 @@ porque los módulos JS necesitan servidor.
 - WebXR + Three.js 0.160.0 desde CDN (jsdelivr) con importmap, sin build.
   **Nota:** al cargar Three.js desde CDN hace falta conexión; si se quiere
   offline/PWA habrá que vendorizar la librería en el repo.
-- Módulos: `js/main.js` (rig, VR, bucle, checkpoints por hito),
+- Módulos: `js/main.js` (rig, VR, mandos, bucle, checkpoints por hito),
   `js/abeja.js`, `js/prado.js` (zona base y viento), `js/insectos.js`,
-  `js/camino.js` (viaje e hitos), `js/sonido.js`. Todo procedural, sin assets ni archivos
-  de audio.
+  `js/camino.js` (viaje e hitos), `js/terreno.js` (altura del suelo),
+  `js/pintura.js` (bolas y manchas), `js/sonido.js`. Todo procedural,
+  sin assets ni archivos de audio.
 - Rendimiento: instancing para flores/hierba/rocío, sin sombras dinámicas,
   niebla cálida para limitar distancia de dibujo.
 
 ## Siguiente
 
-Disparos con dos manos (un color por mano), avispas en el prado, indicadores
-de amenaza frontales, 3 impactos de vida, puntuación y punto de control.
+Avispas en el prado, indicadores de amenaza frontales, 3 impactos de
+vida, puntuación y punto de control por bioma.
 
 ## Mejora gráfica V1 (ambiente y pelaje)
 

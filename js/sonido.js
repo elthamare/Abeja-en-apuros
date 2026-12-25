@@ -475,5 +475,44 @@ export function crearSonido() {
     aplicarObjetivos();
   }
 
-  return { asegurar, zumbido, campana, iniciarMusica, actualizarMusica };
+    // Disparo de pintura: «pof» suave de aire + gota que sale.
+  function disparo() {
+    if (!asegurar()) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(620, t);
+    osc.frequency.exponentialRampToValueAtTime(180, t + 0.14);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.16, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    osc.connect(g); g.connect(master);
+    osc.start(t); osc.stop(t + 0.18);
+  }
+
+  // Salpicadura al impactar: chapoteo corto de ruido filtrado.
+  function salpicadura() {
+    if (!asegurar()) return;
+    const t = ctx.currentTime;
+    const dur = 0.22;
+    const buffer = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
+    const datos = buffer.getChannelData(0);
+    for (let i = 0; i < datos.length; i++) {
+      datos[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / datos.length, 1.6);
+    }
+    const fuente = ctx.createBufferSource();
+    fuente.buffer = buffer;
+    const filtro = ctx.createBiquadFilter();
+    filtro.type = 'bandpass';
+    filtro.frequency.setValueAtTime(1400, t);
+    filtro.frequency.exponentialRampToValueAtTime(420, t + dur);
+    filtro.Q.value = 0.9;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.22, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    fuente.connect(filtro); filtro.connect(g); g.connect(master);
+    fuente.start(t);
+  }
+
+  return { asegurar, zumbido, campana, iniciarMusica, actualizarMusica, disparo, salpicadura };
 }

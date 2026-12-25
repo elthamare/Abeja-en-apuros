@@ -19,7 +19,7 @@ import * as THREE from 'three';
 
 const MUESTRAS = 12000;
 const G = 9.8;
-const ROLL_MAX = THREE.MathUtils.degToRad(24);
+const ROLL_MAX = THREE.MathUtils.degToRad(34);
 const ACEL_LATERAL_MAX = 2.4; // m/s²
 const ACEL_LONG_MAX = 1.0; // m/s² reales: dv <= a·ds/v
 const YAW_MAX = THREE.MathUtils.degToRad(9.5); // diseño: el máximo real queda ~12 °/s
@@ -266,7 +266,12 @@ export function crearCamino() {
   for (let i = 0; i < MUESTRAS; i++) {
     let fade = 1 - THREE.MathUtils.clamp((Math.abs(tan[i].y) - 0.25) / 0.45, 0, 1);
     fade *= 1 - mascaraLoop[i];
-    const roll = Math.atan2(velocidad[i] * velocidad[i] * kappaLat[i], G) * fade;
+    // Banking amplificado x2 respecto al físico puro: en las curvas
+    // amplísimas del viaje el atan(v²κ/g) apenas llegaba a 12° y la
+    // cámara parecía girar en un solo eje. Con el doble, la inclinación
+    // se lee claramente (máx. ~24°) y sigue entrando/saliendo suave
+    // por la gaussiana σ=13 m anticipada.
+    const roll = Math.atan2(velocidad[i] * velocidad[i] * kappaLat[i], G) * 2.0 * fade;
     rollBruto[i] = THREE.MathUtils.clamp(roll, -ROLL_MAX, ROLL_MAX);
   }
   const rollSuave = suavizarEscalar(rollBruto, 13 / ds); // σ=13 m
@@ -329,7 +334,7 @@ export function crearCamino() {
   // --- Intensidad de maniobra suavizada para la viñeta anti-mareo ---
   const intensidadBruta = new Float32Array(MUESTRAS);
   for (let i = 0; i < MUESTRAS; i++) {
-    const porRoll = Math.abs(rollFinal[i]) / ROLL_MAX;
+    const porRoll = Math.abs(rollFinal[i]) / THREE.MathUtils.degToRad(28);
     const porVertical = THREE.MathUtils.clamp((Math.abs(tan[i].y) - 0.25) / 0.75, 0, 1);
     intensidadBruta[i] = THREE.MathUtils.clamp(Math.max(porRoll, porVertical), 0, 1);
   }
