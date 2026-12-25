@@ -1,41 +1,72 @@
 import * as THREE from 'three';
 
-// Camino de vuelo del prado, rediseñado para la primera versión buena:
-// MENOS giros y cada giro con justificación física y entrada larga.
-//
-// Circuito ovalado tipo estadio, enorme para que las curvas sean lentas:
-// - Dos rectas largas (x=±58, z de -72 a 72) unidas por semicírculos de
-//   radio 58 m: el rumbo cambia a ~12°/s, sin eses ni cambios de signo
-//   de curvatura en todo el recorrido.
-// - Una sola pirueta protagonista: el looping (r=17) en mitad de la recta
-//   este, con 72 m de aproximación recta y 72 m de salida recta.
-// - Un picado suave en la recta oeste (baja de 17 a 11 m y vuelve, en
-//   116 m de recorrido): cabeceo máximo ~10°.
-// Suavidad (contra los tirones que quedaban):
-// - Posiciones suavizadas con gaussiana σ=9 m sobre el arco: la curvatura
-//   entra y sale tipo clotoide en todas las transiciones, incluido el
-//   cierre del circuito y la entrada/salida del looping.
+// Camino de vuelo de la zona base, ampliado a un viaje de ~3 minutos:
+// prado y casa actual -> looping -> casa de piedra -> molino -> tractor ->
+// cobertizo -> estanque con puente -> vuelta a casa. Cada hito se rodea
+// o se pasa cerca con una curva amplísima; sin eses bruscas ni cambios
+// de dirección sin justificación física.
+// Suavidad (contra los tirones):
+// - Posiciones suavizadas con gaussiana sobre el arco: la curvatura entra
+//   y sale tipo clotoide en todas las transiciones, incluido el cierre
+//   del circuito y la entrada/salida del looping.
 // - Marcos por transporte paralelo precalculados; banking físico
-//   atan(v²·κ/g) con gaussiana σ=13 m anticipada 9 m.
-// - Velocidad limitada por yaw ≤17°/s de diseño, pitch ≤13°/s fuera del
-//   looping (≤36°/s de diseño dentro), aceleración lateral ≤2,6 m/s² y
-//   longitudinal real ≤1,1 m/s² de diseño.
-// - Interpolación C1 entre muestras (Hermite en posición, squad en
-//   cuaterniones, Catmull-Rom en escalares): la velocidad angular no
-//   salta de muestra en muestra, que era un micro-tirón cada ~25 ms.
+//   atan(v²·κ/g) con gaussiana anticipada.
+// - Velocidad limitada por yaw/pitch de diseño más estrictos que en la
+//   versión anterior, aceleración lateral y longitudinal reales.
+// - Interpolación C1 entre muestras (Hermite + squad): la velocidad
+//   angular no salta de muestra en muestra.
 // Auditoría numérica por arco a velocidad real: ver README.
 
-const MUESTRAS = 5400;
+const MUESTRAS = 12000;
 const G = 9.8;
 const ROLL_MAX = THREE.MathUtils.degToRad(24);
-const ACEL_LATERAL_MAX = 2.6; // m/s²
-const ACEL_LONG_MAX = 1.1; // m/s² reales: dv <= a·ds/v
-const YAW_MAX = THREE.MathUtils.degToRad(17); // diseño; límite pedido 20
-const PITCH_MAX = THREE.MathUtils.degToRad(13); // diseño; límite pedido 15
+const ACEL_LATERAL_MAX = 2.4; // m/s²
+const ACEL_LONG_MAX = 1.0; // m/s² reales: dv <= a·ds/v
+const YAW_MAX = THREE.MathUtils.degToRad(9.5); // diseño: el máximo real queda ~12 °/s
+const PITCH_MAX = THREE.MathUtils.degToRad(9); // diseño, más suave que antes
 const PITCH_LOOP = THREE.MathUtils.degToRad(36);
 
-// Geometría del óvalo (la usa también prado.js para el pasillo libre).
-export const OVALO = { semiancho: 58, semilargo: 72, altura: 17, loopZ: 0, loopR: 17 };
+// Hitos de la zona base (los usa prado.js para colocar la escenografía y
+// main.js para el zumbido/cartel al pasar junto a cada uno).
+export const HITOS = [
+  { nombre: 'La casa del prado', x: 24, z: 34, rutaX: 72, rutaZ: 34 },
+  { nombre: 'El looping', x: 72, z: 80, rutaX: 72, rutaZ: 80 },
+  { nombre: 'La casa de piedra', x: 165, z: 335, rutaX: 245, rutaZ: 335 },
+  { nombre: 'El molino', x: -45, z: 385, rutaX: -45, rutaZ: 465 },
+  { nombre: 'El tractor', x: -205, z: 145, rutaX: -270, rutaZ: 145 },
+  { nombre: 'El cobertizo', x: -160, z: -145, rutaX: -212, rutaZ: -145 },
+  { nombre: 'El estanque', x: 10, z: -205, rutaX: 10, rutaZ: -262 },
+];
+
+// Puntos de control del viaje (x, altura, z), empezando justo después del
+// looping y terminando justo antes de entrar en él. Rectas largas y
+// curvas de radio enorme alrededor de cada hito; alturas que suben hacia
+// el molino y bajan en un picado suave sobre el estanque.
+const CONTROL = [
+  [72, 17, 97], [72, 17, 160], [82, 18, 205], [115, 19, 245],
+  [165, 20, 265], [215, 20, 285], [245, 21, 335], [235, 22, 390],
+  [185, 23, 425], [110, 23, 440], [30, 24, 435], [-45, 24, 465],
+  [-125, 23, 450], [-195, 22, 405], [-240, 21, 330], [-265, 20, 240],
+  [-270, 19, 145], [-255, 18, 55], [-220, 17, -15], [-225, 16, -100],
+  [-200, 15, -185], [-130, 13, -235], [-35, 12, -260], [60, 12, -255],
+  [140, 14, -225], [185, 15, -165], [188, 16, -90], [168, 16, -35],
+  [132, 17, -5], [98, 17, 12], [78, 17, 28], [72, 17, 45],
+];
+const LOOP = { x: 72, y: 17, z: 80, r: 17 };
+
+// Puntos densos del recorrido sin el looping (para el pasillo libre y la
+// hierba cercana en prado.js): muestreo de la curva de control.
+export const RUTA = (() => {
+  const curva = new THREE.CatmullRomCurve3(
+    CONTROL.map(([x, y, z]) => new THREE.Vector3(x, y, z)), false, 'centripetal');
+  const puntos = curva.getSpacedPoints(420);
+  return puntos.map((p, i) => {
+    const q = puntos[Math.min(i + 1, puntos.length - 1)];
+    const dx = q.x - p.x, dz = q.z - p.z;
+    const l = Math.hypot(dx, dz) || 1;
+    return { x: p.x, z: p.z, tx: dx / l, tz: dz / l };
+  });
+})();
 
 // Suavizado gaussiano periódico sobre un array de escalares.
 function suavizarEscalar(valores, sigmaMuestras) {
@@ -99,40 +130,22 @@ function remuestrear(puntos, M) {
   return { puntos: salida, longitud };
 }
 
-// Puntos densos del óvalo analítico (sin CatmullRom: la forma es exacta y
-// el suavizado gaussiano posterior redondea las uniones).
-function puntosDelOvalo() {
-  const { semiancho: A, semilargo: L, altura: Y, loopZ, loopR: r } = OVALO;
-  const puntos = [];
-  const P = (x, y, z) => puntos.push(new THREE.Vector3(x, y, z));
-
-  // Recta este, mitad sur: aproximación recta y larga al looping (+Z).
-  for (let z = -L; z <= loopZ; z += 2) P(A, Y, z);
-  // Looping completo en el plano YZ, entrada por abajo avanzando a +Z:
-  // y = Y + r(1-cos θ), z = loopZ + r·sin θ. Sin duplicar el cierre.
-  const N_LOOP = 72;
-  for (let i = 1; i <= N_LOOP; i++) {
+// Puntos densos del viaje: curva de control abierta (del final del
+// looping a su entrada) + el círculo vertical del looping cerrando el
+// circuito. Sin CatmullRom cerrado: la forma es la coreografiada y el
+// suavizado gaussiano posterior redondea las uniones.
+function puntosDelRecorrido() {
+  const curva = new THREE.CatmullRomCurve3(
+    CONTROL.map(([x, y, z]) => new THREE.Vector3(x, y, z)), false, 'centripetal');
+  const puntos = curva.getSpacedPoints(2400);
+  // Recta de aproximación al looping y círculo completo en el plano YZ,
+  // entrada por abajo avanzando a +Z, sin duplicar el cierre.
+  puntos.push(new THREE.Vector3(LOOP.x, LOOP.y, LOOP.z - LOOP.r));
+  const N_LOOP = 96;
+  for (let i = 1; i < N_LOOP; i++) {
     const th = (i / N_LOOP) * Math.PI * 2;
-    P(A, Y + r * (1 - Math.cos(th)), loopZ + r * Math.sin(th));
-  }
-  // Recta este, mitad norte: salida recta y larga.
-  for (let z = loopZ + 2; z <= L; z += 2) P(A, Y, z);
-  // Semicírculo norte (radio A): de la recta este a la oeste.
-  const N_CURVA = 90;
-  for (let i = 1; i <= N_CURVA; i++) {
-    const phi = (i / N_CURVA) * Math.PI;
-    P(A * Math.cos(phi), Y, L + A * Math.sin(phi));
-  }
-  // Recta oeste (-Z) con el picado suave: coseno de 116 m de largo,
-  // baja 6 m en el centro y vuelve sin quiebros.
-  for (let z = L - 2; z >= -L; z -= 2) {
-    const bajada = Math.abs(z) < 58 ? 6 * (0.5 + 0.5 * Math.cos(Math.PI * z / 58)) : 0;
-    P(-A, Y - bajada, z);
-  }
-  // Semicírculo sur: cierra el circuito enlazando con el primer punto.
-  for (let i = 1; i < N_CURVA; i++) {
-    const phi = Math.PI + (i / N_CURVA) * Math.PI;
-    P(A * Math.cos(phi), Y, -L + A * Math.sin(phi));
+    puntos.push(new THREE.Vector3(
+      LOOP.x, LOOP.y + LOOP.r * (1 - Math.cos(th)), LOOP.z + LOOP.r * Math.sin(th)));
   }
   return puntos;
 }
@@ -180,11 +193,11 @@ function catmullEscalar(valores, i, f) {
 }
 
 export function crearCamino() {
-  const { semiancho: A, altura: Y, loopZ, loopR: r } = OVALO;
+  const { x: loopX, y: loopY, z: loopZ, r: loopR } = LOOP;
 
   // --- Muestreo por arco + suavizado gaussiano de posiciones (σ=9 m) ---
-  let { puntos: pos, longitud } = remuestrear(puntosDelOvalo(), MUESTRAS);
-  pos = suavizarVectores(pos, 9 / (longitud / MUESTRAS));
+  let { puntos: pos, longitud } = remuestrear(puntosDelRecorrido(), MUESTRAS);
+  pos = suavizarVectores(pos, 8 / (longitud / MUESTRAS));
   ({ puntos: pos, longitud } = remuestrear(pos, MUESTRAS));
   const ds = longitud / MUESTRAS;
 
@@ -219,8 +232,8 @@ export function crearCamino() {
     const arribaRef = new THREE.Vector3().crossVectors(derecha, tan[i]);
     kappaVert[i] = dT[i].dot(arribaRef);
     mascaraLoopBruta[i] =
-      Math.abs(pos[i].x - A) < 7 && Math.abs(pos[i].z - loopZ) < r + 9 &&
-      pos[i].y >= Y - 1 ? 1 : 0;
+      Math.abs(pos[i].x - loopX) < 7 && Math.abs(pos[i].z - loopZ) < loopR + 9 &&
+      pos[i].y >= loopY - 1 ? 1 : 0;
   }
   // Máscara del looping suavizada (σ=9 m): los límites cambian gradualmente.
   const mascaraLoop = suavizarEscalar(mascaraLoopBruta, 9 / ds);
@@ -228,13 +241,13 @@ export function crearCamino() {
   // --- Velocidad: base agradable + límites físicos estrictos ---
   let velocidad = new Float32Array(MUESTRAS);
   for (let i = 0; i < MUESTRAS; i++) {
-    const porPendiente = 12.5 - tan[i].y * 4; // picado acelera un poco
+    const porPendiente = 13.4 - tan[i].y * 4; // picado acelera un poco
     const limYaw = YAW_MAX / Math.max(0.002, Math.abs(kappaLat[i]));
     const pitchLim = PITCH_MAX + (PITCH_LOOP - PITCH_MAX) * mascaraLoop[i];
     const limPitch = pitchLim / Math.max(0.002, Math.abs(kappaVert[i]));
     const limLat = Math.sqrt(ACEL_LATERAL_MAX / Math.max(0.002, Math.abs(kappaLat[i])));
     velocidad[i] = THREE.MathUtils.clamp(
-      Math.min(porPendiente, limYaw, limPitch, limLat), 8, 13.5);
+      Math.min(porPendiente, limYaw, limPitch, limLat), 6.5, 14.5);
   }
   velocidad = suavizarEscalar(velocidad, 7 / ds);
   // Aceleración longitudinal REAL: dv <= a·dt = a·ds/v, pasadas ida/vuelta.
@@ -358,5 +371,17 @@ export function crearCamino() {
     };
   }
 
-  return { longitud, velocidadEn, poseEn, intensidadEn };
+  // Posición (u) de cada hito sobre el circuito y punto de salida junto
+  // a la casa del prado, para empezar el viaje desde ahí.
+  const hitos = HITOS.map((h) => {
+    let mejor = 0, mejorD = Infinity;
+    for (let i = 0; i < MUESTRAS; i++) {
+      const d = (pos[i].x - h.rutaX) ** 2 + (pos[i].z - h.rutaZ) ** 2;
+      if (d < mejorD) { mejorD = d; mejor = i; }
+    }
+    return { nombre: h.nombre, u: mejor / MUESTRAS };
+  });
+  const inicioU = hitos[0].u;
+
+  return { longitud, velocidadEn, poseEn, intensidadEn, hitos, inicioU };
 }

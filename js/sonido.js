@@ -76,6 +76,17 @@ export function crearSonido() {
     const g = ctx.createGain(); g.gain.value = 0.05;
     fuente.connect(filtro); filtro.connect(g); g.connect(master);
     fuente.start();
+    // Grillos del atardecer, muy bajitos: pulso agudo con trémolo lento.
+    const grillo = ctx.createOscillator(); grillo.type = 'sine';
+    grillo.frequency.value = 4300;
+    const gGrillo = ctx.createGain(); gGrillo.gain.value = 0.006;
+    const pulso = ctx.createOscillator(); pulso.frequency.value = 13;
+    const pulsoGain = ctx.createGain(); pulsoGain.gain.value = 0.005;
+    pulso.connect(pulsoGain); pulsoGain.connect(gGrillo.gain);
+    const filtroGrillo = ctx.createBiquadFilter();
+    filtroGrillo.type = 'bandpass'; filtroGrillo.frequency.value = 4300; filtroGrillo.Q.value = 6;
+    grillo.connect(filtroGrillo); filtroGrillo.connect(gGrillo); gGrillo.connect(master);
+    grillo.start(); pulso.start();
   }
 
   // Campanita de checkpoint/vuelta completa.

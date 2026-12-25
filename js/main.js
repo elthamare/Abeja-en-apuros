@@ -23,7 +23,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.getElementById('app').appendChild(renderer.domElement);
 
 const escena = new THREE.Scene();
-escena.fog = new THREE.Fog(0xf2a56b, 48, 230); // niebla cálida de atardecer
+escena.fog = new THREE.Fog(0xf2a56b, 60, 470); // niebla cálida de atardecer
 
 // envMap procedural (gradiente atardecer equirectangular en canvas):
 // reflejos coherentes en rocío, ojos, alas y pétalos sin HDR externo.
@@ -53,7 +53,7 @@ function crearEnvMap() {
 }
 escena.environment = crearEnvMap();
 
-const camara = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 600);
+const camara = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 1500);
 
 // Rig: sigue el camino; la cámara (visor) va dentro con mirada libre.
 const rig = new THREE.Group();
@@ -139,9 +139,17 @@ rig.add(cartel.mesh);
 
 // --- Estado del vuelo ---
 let volando = false;
-let distancia = 0; // metros recorridos sobre la curva
+let distancia = camino.inicioU * camino.longitud; // salida junto a la casa
+let recorrido = 0; // metros volados desde la salida
 let vueltas = 0;
 let tiempo = 0;
+// Hitos en orden de paso desde la salida, con su distancia de recorrido:
+// al pasar junto a cada uno suena el zumbido y sale su nombre.
+const hitosOrdenados = [...camino.hitos]
+  .map((h) => ({ nombre: h.nombre, offset: ((h.u - camino.inicioU + 1) % 1) * camino.longitud }))
+  .sort((a, b) => a.offset - b.offset);
+let indiceHito = 1; // el 0 es la casa de salida
+let distanciaHito = hitosOrdenados[indiceHito].offset;
 
 function empezarVuelo() {
   if (volando) return;
@@ -151,7 +159,7 @@ function empezarVuelo() {
   sonido.ambiente();
   sonido.zumbido(4, 12); // zumbido de despegue
   cartel.mostrar('🐝 Abeja en apuros', 'Mira alrededor · disfruta del vuelo', 4.5);
-  hud.textContent = '🐝 Vuelta 1 · mira alrededor';
+  hud.textContent = '🐝 La casa del prado · mira alrededor';
   hud.classList.add('visible');
 }
 
@@ -231,19 +239,28 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(reloj.getDelta(), 0.05);
   tiempo += dt;
   ajustarCalidad(dt);
-  prado.animar(tiempo);
+  prado.animar(tiempo, rig.position, rig.quaternion);
 
   if (volando) {
     const u = (distancia / camino.longitud) % 1;
     const velocidad = camino.velocidadEn(u);
     distancia += velocidad * dt;
+    recorrido += velocidad * dt;
     const uNuevo = (distancia / camino.longitud) % 1;
-    if (uNuevo < u) { // vuelta completada = checkpoint
-      vueltas++;
+    if (recorrido >= distanciaHito) { // checkpoint: hito del viaje
+      const hito = hitosOrdenados[indiceHito];
+      const esVuelta = indiceHito === 0;
+      if (esVuelta) vueltas++;
       sonido.campana();
-      sonido.zumbido(3, velocidad);
-      cartel.mostrar('🏁 ¡Vuelta ' + vueltas + ' completada!', 'Sigue disfrutando del vuelo', 3.5);
-      hud.textContent = '🐝 Vuelta ' + (vueltas + 1) + ' · mira alrededor';
+      sonido.zumbido(2.6, velocidad);
+      cartel.mostrar(esVuelta ? '🏁 ¡Vuelta ' + vueltas + ' completada!' : '📍 ' + hito.nombre,
+        esVuelta ? 'Sigue disfrutando del vuelo' : 'Checkpoint · sigue el viaje', 3.2);
+      hud.textContent = '🐝 ' + hito.nombre + ' · vuelta ' + (vueltas + 1);
+      const siguiente = (indiceHito + 1) % hitosOrdenados.length;
+      let delta = hitosOrdenados[siguiente].offset - hito.offset;
+      if (delta <= 0) delta += camino.longitud;
+      distanciaHito += delta;
+      indiceHito = siguiente;
     }
     const pose = camino.poseEn(uNuevo, dt);
     rig.position.copy(pose.posicion);
@@ -253,8 +270,8 @@ renderer.setAnimationLoop(() => {
     vinetaObjetivo = camino.intensidadEn(uNuevo) * 0.55;
     cartel.actualizar(dt);
   } else {
-    // Antes de volar: la abeja espera en el punto de salida.
-    const pose = camino.poseEn(0, dt);
+    // Antes de volar: la abeja espera junto a la casa del prado.
+    const pose = camino.poseEn(camino.inicioU, dt);
     rig.position.copy(pose.posicion);
     rig.quaternion.copy(pose.cuaternion);
     abeja.animar(dt, 4);
