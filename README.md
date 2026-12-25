@@ -159,6 +159,13 @@ versión la deja completa y viva:
   o reflejos en el agua, y destellos ambientales (rocío en el
   estanque, polvo dorado en la sala, cristales en la gruta). Todo
   sprites aditivos; la calidad adaptativa los recorta en nivel 2.
+- **Bob orgánico del vuelo**: la abeja sube y baja como siguiendo una
+  onda lenta (periodo 3,2 s, amplitud vertical 0,16 m, lateral
+  0,05 m, cabeceo ~1,3° y balanceo ~1° acompasados); la cámara y los
+  mandos siguen solo el 45 % de la traslación y sin rotar, así el
+  horizonte queda estable. La envolvente (muelle amortiguado, ~2 s)
+  lo reduce en maniobras fuertes, turbo, zonas lentas interiores y
+  al disparar, y lo apaga en la pantalla final.
 - Sin enemigos: los globos son el objetivo; la pintura también mancha el mundo.
 
 ### Vuelo del viaje y auditoría de tirones

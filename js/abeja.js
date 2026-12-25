@@ -197,7 +197,7 @@ export function crearAbeja() {
     });
   });
 
-  // Animación: batido de alas + balanceo suave del cuerpo.
+  // Animación: batido de alas y cabeza (el bob del vuelo va en main.js).
   let t = 0;
   function animar(dt, velocidad) {
     t += dt;
@@ -209,8 +209,8 @@ export function crearAbeja() {
       pivote.rotation.z = lado * (0.25 + Math.sin(fase) * 0.75);
       pivote.rotation.y = Math.cos(fase) * 0.18;
     });
-    abeja.position.y = Math.sin(t * 7) * 0.02;
-    abeja.rotation.z = Math.sin(t * 3.1) * 0.015;
+    // El vaivén orgánico del vuelo (bob) lo aplica main.js sobre el
+    // grupo, acompasado con la cámara; aquí solo alas y cabeza.
     cabeza.rotation.y = Math.sin(t * 0.9) * 0.08;
   }
 

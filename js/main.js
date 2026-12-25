@@ -59,8 +59,14 @@ escena.environment = crearEnvMap();
 const camara = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 2400);
 
 // Rig: sigue el camino; la cámara (visor) va dentro con mirada libre.
+// Entre el rig y la cámara va el grupo del bob orgánico: solo traslada
+// (sin rotar, para que el horizonte y el apuntado queden estables) y
+// sigue una fracción del vaivén de la abeja. Los mandos cuelgan del
+// mismo grupo, así las manos acompañan al punto de vista.
 const rig = new THREE.Group();
-rig.add(camara);
+const grupoBob = new THREE.Group();
+rig.add(grupoBob);
+grupoBob.add(camara);
 escena.add(rig);
 // En VR la cámara nace en el origen del rig a altura de ojos; el jugador va
 // sentado sobre la abeja, así que bajamos el punto de vista al lomo.
@@ -247,9 +253,78 @@ const abeja = crearAbeja();
 // retrasada respecto al jugador, así las alas (en el tórax) quedan
 // abajo y a los lados, sin tapar el centro; cabeza y antenas siguen
 // visibles abajo como referencia anti-mareo.
-abeja.grupo.position.set(0, -0.8, 0.24);
+// Altura efectiva probada en gafas: abeja.animar() pisaba cada frame
+// la y del grupo con su micro-balanceo (y≈0), así que la base real
+// siempre fue y=0 con z=0,24 retrasada. Se conserva esa base para no
+// cambiar el asiento ya validado; el bob de abajo parte de aquí.
+abeja.grupo.position.set(0, 0, 0.24);
 abeja.grupo.scale.setScalar(1.08);
 rig.add(abeja.grupo);
+
+// --- Bob orgánico del vuelo ---
+// La abeja sube y baja como siguiendo una onda lenta, con un balanceo
+// lateral mínimo y un cabeceo sutil acompasado con la subida/bajada,
+// como el vuelo real de una abeja. La cámara (y los mandos, en
+// grupoBob) sigue solo el 45 % de la traslación y no rota: la abeja se
+// mueve bajo ti, el horizonte permanece estable y no marea.
+// La envolvente entra/sale suave (muelle amortiguado, ~2 s) y se reduce en
+// maniobras fuertes (looping, tonel, curvas con mucho banking), en
+// turbo, en zonas lentas interiores y mientras se apunta/dispara;
+// a cero con la vuelta terminada para que la pantalla final no flote.
+const BOB = {
+  periodo: 3.2, // s por onda completa
+  verticalAbeja: 0.16, // m de amplitud vertical de la abeja
+  lateralAbeja: 0.05, // m de amplitud lateral de la abeja
+  fraccionCamara: 0.45, // la cámara sigue el 45 % de la traslación
+  cabeceoAbeja: 0.022, // rad (~1,3°), en fase con la velocidad vertical
+  balanceoAbeja: 0.018, // rad (~1°) de roll acompasado con el lateral
+};
+const ABEJA_BASE = abeja.grupo.position.clone();
+let bobFase = 0;
+let bobEnvolvente = 0;
+let bobEnvolventeVel = 0;
+let ultimoDisparo = -10;
+let gatilloApretado = false;
+function actualizarBob(dt, objetivo) {
+  bobFase += dt * (Math.PI * 2 / BOB.periodo);
+  // Envolvente como muelle críticamente amortiguado: la amplitud y su
+  // velocidad son continuas al entrar/salir (sin quiebros ni tirones),
+  // con asentamiento suave en ~2 s.
+  const omega = 2.2;
+  bobEnvolventeVel += (omega * omega * (objetivo - bobEnvolvente)
+    - 2 * omega * bobEnvolventeVel) * dt;
+  bobEnvolvente += bobEnvolventeVel * dt;
+  const e = bobEnvolvente;
+  const sube = Math.sin(bobFase);
+  const lateral = Math.sin(bobFase - 1.1);
+  // Abeja: vaivén completo + cabeceo/balanceo sutiles.
+  abeja.grupo.position.set(
+    ABEJA_BASE.x + lateral * BOB.lateralAbeja * e,
+    ABEJA_BASE.y + sube * BOB.verticalAbeja * e,
+    ABEJA_BASE.z);
+  abeja.grupo.rotation.set(
+    Math.cos(bobFase) * BOB.cabeceoAbeja * e, 0,
+    lateral * BOB.balanceoAbeja * e);
+  // Cámara y mandos: solo traslación, fracción del vaivén, sin rotación.
+  grupoBob.position.set(
+    lateral * BOB.lateralAbeja * BOB.fraccionCamara * e,
+    sube * BOB.verticalAbeja * BOB.fraccionCamara * e,
+    0);
+}
+function objetivoBob(velocidad, intensidad, turbo) {
+  if (!volando || vueltaTerminada) return 0;
+  // Maniobras fuertes: intensidad alta (looping/tonel/banking fuerte).
+  const porManiobra = 1 - 0.85 *
+    THREE.MathUtils.smoothstep(intensidad, 0.45, 0.95);
+  const porTurbo = 1 - 0.65 * turbo;
+  // Zonas lentas interiores (ventana, torre, gruta: 6,4-7,2 m/s).
+  const porLento = 0.35 + 0.65 *
+    THREE.MathUtils.smoothstep(velocidad, 6.0, 9.0);
+  // Apuntando/disparando: casi quieto para no estorbar la puntería.
+  const porDisparo = (gatilloApretado || tiempo - ultimoDisparo < 0.9)
+    ? 0.35 : 1;
+  return porManiobra * porTurbo * porLento * porDisparo;
+}
 
 // --- Viñeta anti-mareo: plano con textura radial pegado a la cámara ---
 function texturaVineta() {
@@ -645,6 +720,7 @@ function dispararDesde(objeto, color) {
   _direccion.set(0, 0, -1).applyQuaternion(_cuat);
   pintura.disparar(_origen.clone().addScaledVector(_direccion, 0.4),
     _direccion.clone(), color, velocidadVuelo);
+  ultimoDisparo = tiempo; // el bob se aquieta un momento al disparar
   sonido.disparo();
   if (volando && !vueltaTerminada) marcador.disparos++;
 }
@@ -732,15 +808,17 @@ for (let i = 0; i < 2; i++) {
     // aquí, saldrían dos bolas seguidas (selectstart + frame).
     if (vueltaTerminada) elegirEnPantallaFinal(mando);
   });
-  rig.add(mando);
+  grupoBob.add(mando); // las manos acompañan el vaivén de la cámara
   mandos.push(estadoMando);
 }
 function actualizarMandos(dt) {
+  gatilloApretado = false;
   mandos.forEach((estadoMando) => {
     estadoMando.enfriamiento = Math.max(0, estadoMando.enfriamiento - dt);
     actualizarGuia(estadoMando);
     const gamepad = estadoMando.fuente && estadoMando.fuente.gamepad;
     const gatillo = !!(gamepad && gamepad.buttons[0] && gamepad.buttons[0].pressed);
+    if (gatillo) gatilloApretado = true;
     // Cadencia tranquila por mano: el primer toque dispara al instante
     // y mantener el gatillo repite cada CADENCIA_DISPARO, sin rebotes
     // ni dobles bolas aunque se suelte y se vuelva a apretar rápido.
@@ -937,6 +1015,9 @@ renderer.setAnimationLoop(() => {
     }
     // Viñeta según intensidad de la maniobra (+ un toque en turbo).
     const intensidad = camino.intensidadEn(uNuevo);
+    // Bob orgánico: se reduce en maniobras, turbo, zonas lentas y
+    // al disparar (ver objetivoBob); la envolvente suaviza los cambios.
+    actualizarBob(dt, objetivoBob(velocidad, intensidad, turbo));
     vinetaObjetivo = intensidad * 0.55 + turbo * 0.16;
     sonido.actualizarMusica(hitoActual, intensidad);
     cartel.actualizar(dt);
@@ -946,6 +1027,7 @@ renderer.setAnimationLoop(() => {
     rig.position.copy(pose.posicion);
     rig.quaternion.copy(pose.cuaternion);
     abeja.animar(dt, 4);
+    actualizarBob(dt, 0); // en reposo, sin vaivén
   }
 
   vineta.material.opacity += (vinetaObjetivo - vineta.material.opacity) * Math.min(1, dt * 3.5);
