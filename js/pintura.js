@@ -44,7 +44,13 @@ function texturaMancha() {
   return tex;
 }
 
-export function crearPintura(prado, alImpactar) {
+// comprobarDiana(punto, color), si se pasa, se consulta antes que
+// insectos/prado/suelo: si devuelve un impacto (con .diana, .resultado
+// y .puntos), la bola salpica sin dejar mancha en superficie (la diana
+// ya muestra su propio efecto). alImpactar(impacto, color) se llama en
+// todo impacto, de diana o normal, para que main distinga por
+// impacto.diana y ponga sonido/puntos según impacto.resultado.
+export function crearPintura(prado, alImpactar, comprobarDiana) {
   const grupo = new THREE.Group();
 
   // --- Bolas en vuelo (pool) ---
@@ -163,9 +169,10 @@ export function crearPintura(prado, alImpactar) {
       bola.mesh.position.addScaledVector(bola.velocidad, dt);
       const p = bola.mesh.position;
       let impacto = null;
-      if (prado.insectos.impactoPintura(p, bola.color)) {
+      if (comprobarDiana) impacto = comprobarDiana(p, bola.color);
+      if (!impacto && prado.insectos.impactoPintura(p, bola.color)) {
         impacto = { punto: p.clone(), normal: _normalV.set(0, 1, 0).clone(), insecto: true };
-      } else {
+      } else if (!impacto) {
         impacto = prado.impactoPintura(p);
       }
       if (!impacto && p.y <= alturaSuelo(p.x, p.z) + 0.3) {
@@ -179,12 +186,12 @@ export function crearPintura(prado, alImpactar) {
         bola.activa = false;
         bola.mesh.visible = false;
         if (impacto) {
-          if (!impacto.insecto) {
+          if (!impacto.insecto && !impacto.diana) {
             ponerMancha(impacto.punto, impacto.normal, bola.color,
               1.5 + Math.random() * 1.5);
           }
           salpicar(impacto.punto, impacto.normal, bola.color);
-          if (alImpactar) alImpactar();
+          if (alImpactar) alImpactar(impacto, bola.color);
         }
       }
     });

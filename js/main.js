@@ -4,6 +4,7 @@ import { crearPrado } from './prado.js';
 import { crearCamino } from './camino.js';
 import { crearSonido } from './sonido.js';
 import { crearPintura, COLOR_IZQUIERDA, COLOR_DERECHA } from './pintura.js';
+import { crearDianas } from './dianas.js';
 
 // Abeja en apuros V0: vuelo sobre raíles en WebXR (Quest 3) con fallback
 // de escritorio. Rig de vuelo -> cámara del visor dentro (mirada libre).
@@ -24,7 +25,8 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.getElementById('app').appendChild(renderer.domElement);
 
 const escena = new THREE.Scene();
-escena.fog = new THREE.Fog(0xf2a56b, 55, 430); // niebla cálida: oculta el límite de dibujo
+escena.background = new THREE.Color(0xf2a56b); // nunca negro tras el horizonte
+escena.fog = new THREE.Fog(0xf2a56b, 60, 560); // niebla cálida: funde el límite de dibujo
 
 // envMap procedural (gradiente atardecer equirectangular en canvas):
 // reflejos coherentes en rocío, ojos, alas y pétalos sin HDR externo.
@@ -54,7 +56,7 @@ function crearEnvMap() {
 }
 escena.environment = crearEnvMap();
 
-const camara = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 1200);
+const camara = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 2400);
 
 // Rig: sigue el camino; la cámara (visor) va dentro con mirada libre.
 const rig = new THREE.Group();
@@ -62,19 +64,26 @@ rig.add(camara);
 escena.add(rig);
 // En VR la cámara nace en el origen del rig a altura de ojos; el jugador va
 // sentado sobre la abeja, así que bajamos el punto de vista al lomo.
-camara.position.set(0, 0.55, 0.35);
+camara.position.set(0, 0.82, -0.32); // asiento adelantado y alto (escritorio; en VR manda el visor)
 
 const prado = crearPrado();
 escena.add(prado.grupo);
-const pintura = crearPintura(prado, () => sonido.salpicadura());
+const dianas = crearDianas();
+escena.add(dianas.grupo);
+const pintura = crearPintura(prado, alImpactarPintura,
+  (punto, color) => dianas.impacto(punto, color));
 escena.add(pintura.grupo);
 const camino = crearCamino();
 const sonido = crearSonido();
 
 // Abeja bajo el jugador, fija respecto al rig (referencia anti-mareo).
 const abeja = crearAbeja();
-abeja.grupo.position.set(0, -0.55, -0.15);
-abeja.grupo.scale.setScalar(1.15);
+// Asiento adelantado sobre el tórax/cabeza: la abeja va más baja y
+// retrasada respecto al jugador, así las alas (en el tórax) quedan
+// abajo y a los lados, sin tapar el centro; cabeza y antenas siguen
+// visibles abajo como referencia anti-mareo.
+abeja.grupo.position.set(0, -0.8, 0.24);
+abeja.grupo.scale.setScalar(1.08);
 rig.add(abeja.grupo);
 
 // --- Viñeta anti-mareo: plano con textura radial pegado a la cámara ---
@@ -106,11 +115,11 @@ function crearCartel() {
   c.width = 1024; c.height = 320;
   const textura = new THREE.CanvasTexture(c);
   const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.4, 1.06),
+    new THREE.PlaneGeometry(2.55, 0.8),
     new THREE.MeshBasicMaterial({ map: textura, transparent: true, depthWrite: false })
   );
   mesh.visible = false;
-  let temporizador = 0;
+  let temporizador = 0, duracion = 0, edad = 0;
   function mostrar(titulo, subtitulo, segundos = 4) {
     const g = c.getContext('2d');
     g.clearRect(0, 0, 1024, 320);
@@ -126,18 +135,28 @@ function crearCartel() {
     g.fillText(subtitulo, 512, 232);
     textura.needsUpdate = true;
     mesh.visible = true;
+    mesh.material.opacity = 1;
     temporizador = segundos;
+    duracion = segundos;
+    edad = 0;
   }
   function actualizar(dt) {
     if (temporizador > 0) {
       temporizador -= dt;
+      edad += dt;
+      // Aparece centrado y enseguida sube a la parte superior, donde
+      // se desvanece sin tapar el vuelo ni las dianas.
+      const subida = THREE.MathUtils.smoothstep(edad, 0.65, 1.5);
+      mesh.position.y = 0.95 + subida * 0.95;
+      mesh.material.opacity = temporizador < 0.7
+        ? Math.max(0, temporizador / 0.7) : 1;
       if (temporizador <= 0) mesh.visible = false;
     }
   }
   return { mesh, mostrar, actualizar };
 }
 const cartel = crearCartel();
-cartel.mesh.position.set(0, 1.15, -3.2);
+cartel.mesh.position.set(0, 0.95, -3.4);
 rig.add(cartel.mesh);
 
 // Estelas de velocidad alrededor de la cámara: sensación de motion
@@ -154,9 +173,24 @@ for (let i = 0; i < N_ESTELAS; i++) {
 }
 const geoEstelas = new THREE.BufferGeometry();
 geoEstelas.setAttribute('position', new THREE.BufferAttribute(posEstelas, 3));
+// Textura redonda con degradado suave: sin ella los puntos se leen
+// como cuadrados duros; con ella son motas leves de velocidad.
+function texturaMotaSuave() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,240,214,0.85)');
+  grad.addColorStop(0.35, 'rgba(255,230,196,0.32)');
+  grad.addColorStop(1, 'rgba(255,230,196,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
 const matEstelas = new THREE.PointsMaterial({
-  color: 0xffe6c4, size: 0.14, transparent: true, opacity: 0,
-  depthWrite: false, blending: THREE.AdditiveBlending,
+  color: 0xffe6c4, size: 0.085, map: texturaMotaSuave(),
+  transparent: true, opacity: 0, depthWrite: false,
+  blending: THREE.AdditiveBlending, sizeAttenuation: true,
 });
 const estelas = new THREE.Points(geoEstelas, matEstelas);
 estelas.frustumCulled = false;
@@ -168,8 +202,8 @@ function actualizarEstelas(dt, velocidad, intensidad) {
     if (posEstelas[i * 3 + 2] > 2) posEstelas[i * 3 + 2] -= 28;
   }
   geoEstelas.attributes.position.needsUpdate = true;
-  const objetivo = Math.max(0, (velocidad - 9) / 7) * 0.35 + intensidad * 0.3;
-  matEstelas.opacity += (Math.min(0.5, objetivo) - matEstelas.opacity) * Math.min(1, dt * 3);
+  const objetivo = Math.max(0, (velocidad - 9) / 7) * 0.16 + intensidad * 0.14;
+  matEstelas.opacity += (Math.min(0.24, objetivo) - matEstelas.opacity) * Math.min(1, dt * 3);
 }
 
 // --- Estado del vuelo ---
@@ -187,6 +221,126 @@ let indiceHito = 1; // el 0 es la casa de salida
 let hitoActual = hitosOrdenados[0].nombre;
 let distanciaHito = hitosOrdenados[indiceHito].offset;
 
+// --- Puntuación de dianas ---
+// Fórmula: puntos base de dianas (1 golpe 100; varios 50+50+150=250)
+// menos 25 por acierto de color equivocado, más bonus de precisión
+// de hasta el 50 % del base según ratio aciertos/disparos:
+//   total = base + round(base * 0.5 * aciertos/disparos)
+const marcador = { disparos: 0, aciertos: 0, base: 0, penalizaciones: 0 };
+let vueltaTerminada = false;
+let tonelAnunciado = false;
+function puntosTotales() {
+  const base = Math.max(0, marcador.base - marcador.penalizaciones);
+  const ratio = marcador.disparos > 0 ? marcador.aciertos / marcador.disparos : 0;
+  return { base, ratio, bonus: Math.round(base * 0.5 * ratio),
+    total: base + Math.round(base * 0.5 * ratio) };
+}
+function alImpactarPintura(impacto) {
+  if (!impacto || !impacto.diana) { sonido.salpicadura(); return; }
+  if (impacto.resultado === 'color') {
+    marcador.penalizaciones += 25;
+    sonido.colorEquivocado();
+    hud.textContent = '🎯 Color equivocado: −25 · usa ' +
+      (impacto.diana.colorNombre || 'el color de la diana');
+    return;
+  }
+  marcador.aciertos++;
+  marcador.base += impacto.puntos || 0;
+  sonido.salpicadura();
+  sonido.diana(impacto.resultado === 'completa');
+  hud.textContent = '🎯 +' + (impacto.puntos || 0) + ' · ' +
+    marcador.aciertos + ' aciertos / ' + marcador.disparos + ' disparos';
+}
+function reiniciarPartida() {
+  marcador.disparos = 0; marcador.aciertos = 0;
+  marcador.base = 0; marcador.penalizaciones = 0;
+  dianas.reiniciar();
+  vueltaTerminada = false;
+  tonelAnunciado = false;
+  pantallaFinal.mesh.visible = false;
+  distancia = camino.inicioU * camino.longitud;
+  recorrido = 0; vueltas = 0; indiceHito = 1;
+  hitoActual = hitosOrdenados[0].nombre;
+  distanciaHito = hitosOrdenados[indiceHito].offset;
+  volando = true;
+  cartel.mostrar('🐝 ¡Otra vuelta!', 'Dianas rosa con la izquierda, cian con la derecha', 3.5);
+}
+
+// --- Pantalla final de vuelta: estadísticas por zona y globales ---
+function crearPantallaFinal() {
+  const c = document.createElement('canvas');
+  c.width = 1280; c.height = 900;
+  const textura = new THREE.CanvasTexture(c);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.53),
+    new THREE.MeshBasicMaterial({ map: textura, transparent: true, depthWrite: false }));
+  mesh.position.set(0, 0.75, -4.2);
+  mesh.visible = false;
+  mesh.renderOrder = 50;
+  // Botones 3D seleccionables con rayo de mando / clic en escritorio.
+  function boton(texto, x, activo) {
+    const bc = document.createElement('canvas');
+    bc.width = 512; bc.height = 140;
+    const g = bc.getContext('2d');
+    g.fillStyle = activo ? '#ffd23f' : 'rgba(120,110,130,0.55)';
+    g.beginPath(); g.roundRect(6, 6, 500, 128, 64); g.fill();
+    g.fillStyle = activo ? '#2a1a05' : '#d8d0e0';
+    g.font = 'bold 54px Georgia, serif';
+    g.textAlign = 'center';
+    g.fillText(texto, 256, 90);
+    const b = new THREE.Mesh(new THREE.PlaneGeometry(1.45, 0.4),
+      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(bc),
+        transparent: true, depthWrite: false }));
+    b.position.set(x, -0.85, 0.02);
+    b.renderOrder = 51;
+    mesh.add(b);
+    return b;
+  }
+  const btnRepetir = boton('↻ Repetir', -0.85, true);
+  const btnContinuar = boton('Continuar →', 0.85, false);
+  function mostrar() {
+    const g = c.getContext('2d');
+    const { base, ratio, bonus, total } = puntosTotales();
+    g.clearRect(0, 0, 1280, 900);
+    g.fillStyle = 'rgba(26,16,38,0.88)';
+    g.beginPath(); g.roundRect(10, 10, 1260, 880, 48); g.fill();
+    g.strokeStyle = 'rgba(255,210,63,0.85)'; g.lineWidth = 6; g.stroke();
+    g.textAlign = 'center';
+    g.fillStyle = '#ffd23f';
+    g.font = 'bold 84px Georgia, serif';
+    g.fillText('🏁 Vuelta completada', 640, 112);
+    g.fillStyle = '#f4ead5';
+    g.font = '46px Georgia, serif';
+    let y = 196;
+    dianas.resumen().forEach((z) => {
+      g.fillText(z.zona + ':  ' + z.acertadas + '/' + z.total +
+        ' dianas · ' + z.puntos + ' pts', 640, y);
+      y += 62;
+    });
+    y += 18;
+    g.fillStyle = '#ffe9a8';
+    g.font = 'bold 54px Georgia, serif';
+    g.fillText('Disparos ' + marcador.disparos + ' · Aciertos ' + marcador.aciertos +
+      ' · Precisión ' + Math.round(ratio * 100) + ' %', 640, y);
+    y += 72;
+    g.font = '42px Georgia, serif';
+    g.fillStyle = '#e8dcc0';
+    g.fillText('Base ' + base + ' + bonus precisión ' + bonus +
+      '  (base × 0,5 × aciertos/disparos)', 640, y);
+    y += 96;
+    g.fillStyle = '#ffd23f';
+    g.font = 'bold 96px Georgia, serif';
+    g.fillText(total + ' puntos', 640, y);
+    g.font = '38px Georgia, serif';
+    g.fillStyle = '#b8a888';
+    g.fillText('Apunta y pulsa el gatillo · Continuar: próximamente', 640, 862);
+    textura.needsUpdate = true;
+    mesh.visible = true;
+  }
+  return { mesh, mostrar, btnRepetir, btnContinuar };
+}
+const pantallaFinal = crearPantallaFinal();
+rig.add(pantallaFinal.mesh);
+
 function empezarVuelo() {
   if (volando) return;
   volando = true;
@@ -194,7 +348,7 @@ function empezarVuelo() {
   sonido.asegurar();
   sonido.iniciarMusica();
   sonido.zumbido(1.8, 12); // zumbido corto de despegue
-  cartel.mostrar('🐝 Abeja en apuros', 'Dispara pintura con ambos gatillos', 4.5);
+  cartel.mostrar('🐝 Abeja en apuros', 'Dianas rosa izquierda · cian derecha', 4.5);
   hud.textContent = '🐝 La casa del prado · mira alrededor';
   hud.classList.add('visible');
 }
@@ -202,8 +356,8 @@ function empezarVuelo() {
 // --- Disparo de pintura con ambos mandos ---
 // Un color por mano (rosa izquierda, cian derecha), línea de apuntado
 // fina y tenue que se desvanece, gatillo para disparar (mantener =
-// ráfaga suave) y temblor leve de cámara al disparar.
-let retroceso = 0;
+// ráfaga suave). Sin temblor de cámara: mareaba.
+
 const velocidadVuelo = new THREE.Vector3();
 const _origen = new THREE.Vector3(), _direccion = new THREE.Vector3(),
   _cuat = new THREE.Quaternion();
@@ -214,7 +368,7 @@ function dispararDesde(objeto, color) {
   pintura.disparar(_origen.clone().addScaledVector(_direccion, 0.4),
     _direccion.clone(), color, velocidadVuelo);
   sonido.disparo();
-  retroceso = Math.min(1, retroceso + 0.55);
+  if (volando && !vueltaTerminada) marcador.disparos++;
 }
 function lineaApuntado(color) {
   // Línea corta con degradado a transparente (colores de vértice con
@@ -270,6 +424,7 @@ for (let i = 0; i < 2; i++) {
   });
   mando.addEventListener('disconnected', () => { estadoMando.fuente = null; });
   mando.addEventListener('selectstart', () => {
+    if (vueltaTerminada) { elegirEnPantallaFinal(mando); return; }
     if (volando) dispararDesde(mando, estadoMando.color);
   });
   rig.add(mando);
@@ -285,6 +440,21 @@ function actualizarMandos(dt) {
       estadoMando.enfriamiento = 0.24; // ráfaga suave manteniendo
     }
   });
+}
+
+const _rayo = new THREE.Raycaster();
+function elegirEnPantallaFinal(objeto) {
+  objeto.getWorldPosition(_origen);
+  objeto.getWorldQuaternion(_cuat);
+  _direccion.set(0, 0, -1).applyQuaternion(_cuat);
+  _rayo.set(_origen, _direccion);
+  const tocados = _rayo.intersectObjects(
+    [pantallaFinal.btnRepetir, pantallaFinal.btnContinuar], false);
+  if (tocados.length && tocados[0].object === pantallaFinal.btnRepetir) {
+    reiniciarPartida();
+  } else if (tocados.length) {
+    cartel.mostrar('Continuar', 'Próximamente: más escenarios', 2.5);
+  }
 }
 
 // --- WebXR ---
@@ -334,7 +504,21 @@ window.addEventListener('pointerup', (ev) => {
   mirando = false;
   // Clic corto sin arrastrar = disparo de prueba en escritorio
   // (mitad izquierda rosa, derecha cian, como las manos).
-  if (volando && !renderer.xr.isPresenting
+  if (vueltaTerminada && !renderer.xr.isPresenting
+      && performance.now() - clicT < 400) {
+    // Rayo desde el punto exacto del clic en pantalla.
+    const ndc = new THREE.Vector2(
+      (ev.clientX / window.innerWidth) * 2 - 1,
+      -(ev.clientY / window.innerHeight) * 2 + 1);
+    _rayo.setFromCamera(ndc, camara);
+    const tocados = _rayo.intersectObjects(
+      [pantallaFinal.btnRepetir, pantallaFinal.btnContinuar], false);
+    if (tocados.length && tocados[0].object === pantallaFinal.btnRepetir) {
+      reiniciarPartida();
+    } else if (tocados.length) {
+      cartel.mostrar('Continuar', 'Próximamente: más escenarios', 2.5);
+    }
+  } else if (volando && !renderer.xr.isPresenting
       && performance.now() - clicT < 260
       && Math.hypot(ev.clientX - clicX, ev.clientY - clicY) < 7) {
     dispararDesde(camara,
@@ -377,24 +561,30 @@ renderer.setAnimationLoop(() => {
   ajustarCalidad(dt);
   prado.animar(tiempo, rig.position, rig.quaternion, dt);
   pintura.actualizar(dt);
+  dianas.animar(tiempo, dt);
   actualizarMandos(dt);
 
   if (volando) {
     const u = (distancia / camino.longitud) % 1;
-    const velocidad = camino.velocidadEn(u);
+    const velocidad = vueltaTerminada ? 0 : camino.velocidadEn(u);
     distancia += velocidad * dt;
     recorrido += velocidad * dt;
     const uNuevo = (distancia / camino.longitud) % 1;
-    if (recorrido >= distanciaHito) { // checkpoint: hito del viaje
+    if (!vueltaTerminada && recorrido >= distanciaHito) { // checkpoint
       const hito = hitosOrdenados[indiceHito];
       const esVuelta = indiceHito === 0;
-      if (esVuelta) vueltas++;
+      if (esVuelta) {
+        vueltas++;
+        vueltaTerminada = true;
+        pantallaFinal.mostrar();
+        hud.textContent = '🏁 ' + puntosTotales().total + ' puntos';
+      }
       hitoActual = hito.nombre;
       sonido.campana();
       sonido.zumbido(1.1, velocidad); // checkpoint: breve, sin tapar la música
-      cartel.mostrar(esVuelta ? '🏁 ¡Vuelta ' + vueltas + ' completada!' : '📍 ' + hito.nombre,
-        esVuelta ? 'Sigue disfrutando del vuelo' : 'Checkpoint · sigue el viaje', 3.2);
-      hud.textContent = '🐝 ' + hito.nombre + ' · vuelta ' + (vueltas + 1);
+      if (!esVuelta) cartel.mostrar('📍 ' + hito.nombre,
+        'Checkpoint · sigue el viaje', 3.2);
+      if (!esVuelta) hud.textContent = '🐝 ' + hito.nombre + ' · vuelta ' + (vueltas + 1);
       const siguiente = (indiceHito + 1) % hitosOrdenados.length;
       let delta = hitosOrdenados[siguiente].offset - hito.offset;
       if (delta <= 0) delta += camino.longitud;
@@ -402,6 +592,10 @@ renderer.setAnimationLoop(() => {
       indiceHito = siguiente;
     }
     const pose = camino.poseEn(uNuevo, dt);
+    if (!tonelAnunciado && pose.tonel > 0.02 && pose.tonel < 0.3) {
+      tonelAnunciado = true;
+      cartel.mostrar('🌀 ¡Tonel!', 'Giro completo sobre el eje de vuelo', 2.8);
+    }
     const posPrevia = rig.position.clone();
     rig.position.copy(pose.posicion);
     rig.quaternion.copy(pose.cuaternion);
@@ -422,16 +616,6 @@ renderer.setAnimationLoop(() => {
   }
 
   vineta.material.opacity += (vinetaObjetivo - vineta.material.opacity) * Math.min(1, dt * 3.5);
-  // Temblor leve al disparar: sacudida pequeña que decae rápido.
-  if (retroceso > 0.001) {
-    const sacudida = retroceso * 0.0075;
-    rig.quaternion.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(
-      Math.sin(tiempo * 83) * sacudida,
-      Math.cos(tiempo * 71) * sacudida,
-      Math.sin(tiempo * 97) * sacudida * 0.7)));
-    rig.position.y += Math.sin(tiempo * 89) * retroceso * 0.02;
-    retroceso *= Math.exp(-dt * 9);
-  }
 
   if (!renderer.xr.isPresenting) {
     camara.rotation.order = 'YXZ';

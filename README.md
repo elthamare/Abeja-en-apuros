@@ -4,7 +4,7 @@ Juego VR para Meta Quest 3: vuelo sobre raíles montado en una abeja, a escala
 de insecto. Disfruta del vuelo y, en versiones siguientes, dispara flechas de
 colores a los bichos de cada bioma.
 
-## Estado: zona base con disparo de pintura (sin enemigos todavía)
+## Estado: zona base con dianas de pintura y puntuación
 
 La zona del prado es la base de todos los biomas siguientes, así que esta
 versión la deja completa y viva:
@@ -54,8 +54,35 @@ versión la deja completa y viva:
   desvanece, bolas con gravedad suave que **manchan** suelo, edificios,
   árboles e insectos amigables (sin dañarlos; la mancha se va en ~14 s
   en ellos y ~20 s en superficies), salpicadura de gotas, sonido de
-  disparo/chapoteo y temblor leve de cámara al disparar. En escritorio,
-  clic corto dispara (mitad izquierda rosa, derecha cian).
+  disparo/chapoteo. Sin temblor de cámara al disparar (mareaba).
+  En escritorio, clic corto dispara (mitad izquierda rosa, derecha cian).
+- **Dianas y puntuación** (`js/dianas.js`): 24 dianas repartidas por
+  las 6 zonas (4 por zona: 3 de un golpe, 100 pts, y 1 de varios
+  golpes, 3 impactos, 50+50+150=250 pts; 2 rosa y 2 cian por zona).
+  Cada diana solo cuenta con su color; el color equivocado no suma,
+  resta 25 y suena distinto. Puntos flotantes al acertar, pips y
+  manchas de progreso en las de varios golpes.
+  **Fórmula final**: `total = base + round(base × 0,5 × aciertos/disparos)`,
+  donde base es puntos de dianas menos penalizaciones: la precisión
+  aporta hasta un 50 % extra. Al completar la vuelta, pantalla con
+  estadísticas por zona y globales (disparos, aciertos, precisión,
+  base, bonus y total) y botones Repetir / Continuar (próximamente),
+  seleccionables con el rayo del mando o clic en escritorio.
+- **Asiento adelantado**: el jugador va más adelante y alto sobre la
+  abeja (abeja más baja y retrasada en el rig); las alas quedan abajo
+  y a los lados sin tapar el centro, con cabeza y antenas visibles
+  como referencia anti-mareo. El apuntado sale de los mandos igual.
+- **Horizonte cerrado**: el cielo y un disco lejano siguen al jugador,
+  el shader del cielo se funde al color de la niebla bajo el horizonte
+  y las colinas tapan el borde: ya no se ve el círculo negro al mirar
+  a lo lejos (era la esfera del cielo recortada por el far de cámara).
+- **Estelas de velocidad suaves**: textura redonda con degradado,
+  más finas y tenues; sensación de vuelo sin cuadrados duros.
+- **Mensajes de zona** más pequeños: aparecen centrados y enseguida
+  suben a la parte superior antes de desvanecerse.
+- **Banking más marcado** (×2,8, máx. 32,7°) y **tonel** completo
+  sobre el eje de vuelo en la recta oeste (140 m de arco, ~10 s,
+  roll máx. 51,8°/s con entrada/salida suaves), además del looping.
 - **Todo asentado en el suelo** (`js/terreno.js`): el suelo es un plano
   segmentado con relieve suave y explanadas aplanadas bajo edificios,
   estanque y charco; cada elemento (hierba, flores, árboles, casas,
@@ -68,15 +95,13 @@ versión la deja completa y viva:
   pasadas y se quedan suspendidas, abejas con vello, mejillas y
   cestitas que frenan a inspeccionar flores, mariquitas con patitas
   que caminan sobre el suelo real y saltamontes con ojos y antenas.
-- **Banking más presente**: inclinación en curvas amplificada ×2
-  (máx. 23,4° frente a 11,7°), suave y anticipada, sin picos.
 - **Estabilidad visual**: las densidades de copa/hierba/campos ya no
   cambian de golpe con la calidad adaptativa; interpolan en ~4 s y
   con recortes más suaves, y la niebla oculta el límite de dibujo.
 - **Motion blur**: no viable como postproceso estéreo en Quest sin
   romper el framerate; se simula la sensación con viñeta en maniobras,
   estelas de velocidad junto a la cámara y estela en las bolas.
-- Sin enemigos todavía: la pintura es para jugar y manchar el mundo.
+- Sin enemigos: las dianas son el objetivo; la pintura también mancha el mundo.
 
 ### Vuelo del viaje y auditoría de tirones
 

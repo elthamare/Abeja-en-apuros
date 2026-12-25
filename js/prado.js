@@ -110,6 +110,13 @@ export function crearPrado() {
   const rand = aleatorioSemilla(20261225);
 
   // --- Cielo degradado atardecer (esfera invertida con shader simple) ---
+  // La esfera SIGUE al jugador en x/z (ver animar): centrada en el mundo
+  // (0,0,90) con r=980, al alejarse el rig hasta ~400 m del centro la
+  // cara lejana quedaba a >1200 m, el far de la cámara la recortaba y
+  // se veía un círculo negro (el fondo sin pintar) en el horizonte.
+  // Siguiendo al jugador, lo más lejos del cielo está siempre a 980 m
+  // < far=1200, desde cualquier punto del recorrido. La y se queda en
+  // 0 para que el degradado no suba y baje con el vuelo.
   const cielo = new THREE.Mesh(
     new THREE.SphereGeometry(980, 24, 16),
     new THREE.ShaderMaterial({
@@ -136,11 +143,22 @@ export function crearPrado() {
                      * (1.0 - smoothstep(0.45, 0.8, h));
           vec3 colNube = mix(vec3(0.98,0.55,0.5), vec3(1.0,0.8,0.55), pow(s,3.0));
           c = mix(c, colNube, nube * 0.55);
+          // Cierre por abajo: bajo el horizonte el cielo se funde al
+          // color de la niebla tal como se ve en pantalla (fog
+          // 0xf2a56b de main tras ACES, exposición 1,12 y sRGB; este
+          // shader sale sin tone mapping, así que el valor va ya
+          // convertido). Así, donde acaban el suelo y el disco lejano
+          // (100% niebla a esa distancia) no hay costura ni negro, y
+          // el halo del sol también se apaga bajo el horizonte.
+          vec3 horizonte = vec3(0.908, 0.773, 0.528);
+          c = mix(c, horizonte, 1.0 - smoothstep(-0.012, 0.006, h));
           gl_FragColor = vec4(c,1.0);
         }`,
     })
   );
   cielo.position.set(0, 0, 90);
+  cielo.frustumCulled = false; // estamos dentro; que nunca se descarte
+  cielo.renderOrder = -2; // fondo: se pinta primero, todo lo demás encima
   prado.add(cielo);
 
   // --- Luces: sol bajo cálido al suroeste + cielo rosado + rebote frío
@@ -173,6 +191,30 @@ export function crearPrado() {
   }));
   suelo.position.z = 90;
   prado.add(suelo);
+
+  // --- Suelo lejano: disco enorme bajo el suelo principal ---
+  // El plano principal (1500x1500) tiene borde: desde los extremos del
+  // recorrido su orilla queda a ~350-400 m, con la niebla al ~85%, y
+  // detrás solo estaba el cielo. Este disco lo tapa: sigue al jugador
+  // en x/z (animar) con radio 900 (< far=1200, su orilla nunca se
+  // recorta) y va a y=-20, por debajo de la caída lejana del terreno
+  // (terreno.js): dentro del plano principal solo lo atraviesa en las
+  // esquinas que caen por debajo de -20, a >470 m del jugador, donde
+  // la niebla ya es del 100% y la intersección es invisible; fuera
+  // del plano hace de suelo hasta el horizonte. Su color campo cálido solo
+  // se intuye en el anillo entre la orilla del suelo principal y el
+  // fin de la niebla (430 m), ya muy lavado por ella; la orilla del
+  // disco, a 900 m, es niebla pura y empata con el cierre del cielo
+  // bajo el horizonte. Sin textura: a esa distancia no se leería y
+  // una textura fija delataría que el disco sigue al jugador.
+  const discoLejano = new THREE.Mesh(
+    new THREE.CircleGeometry(900, 48).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0x7f9153, fog: true })
+  );
+  discoLejano.position.set(0, -20, 90);
+  discoLejano.frustumCulled = false;
+  discoLejano.renderOrder = -1; // tras el cielo, antes que el mundo
+  prado.add(discoLejano);
 
   // --- Viento de la zona: dirección dominante hacia el noreste (+x,+z),
   // oleadas que viajan por el prado y ráfagas suaves periódicas. Todo lo
@@ -2107,14 +2149,20 @@ export function crearPrado() {
   construirSombras();
 
   // --- Colinas lejanas que cierran la zona base ---
+  // Anillo continuo que tapa la orilla del suelo principal y el paso
+  // al disco lejano: 18 colinas solapadas (antes 14 con huecos). El
+  // borde interior queda siempre a >=430 m del centro (el recorrido
+  // llega a ~380 m), así ninguna se mete en el vuelo; el exterior y
+  // el limbo quedan a <1120 m del jugador más alejado, dentro del
+  // far=1200, y a esa distancia la niebla las deja en silueta cálida.
   const colinas = new THREE.InstancedMesh(
     new THREE.SphereGeometry(1, 20, 12),
-    new THREE.MeshStandardMaterial({ roughness: 1, envMapIntensity: 0.2 }), 14);
-  for (let i = 0; i < 14; i++) {
-    const ang = (i / 14) * Math.PI * 2 + rand() * 0.3;
-    const radio = 560 + rand() * 130;
+    new THREE.MeshStandardMaterial({ roughness: 1, envMapIntensity: 0.2 }), 18);
+  for (let i = 0; i < 18; i++) {
+    const ang = (i / 18) * Math.PI * 2 + (rand() - 0.5) * 0.16;
+    const ancho = 150 + rand() * 120, alto = 38 + rand() * 42;
+    const radio = Math.max(560 + rand() * 120, 430 + ancho);
     const hx = Math.cos(ang) * radio, hz = 90 + Math.sin(ang) * radio;
-    const ancho = 130 + rand() * 130, alto = 34 + rand() * 42;
     m.compose(v.set(hx, -alto * 0.35, hz), q.identity(), esc.set(ancho, alto, ancho * 0.8));
     colinas.setMatrixAt(i, m);
     col.setHSL(0.3 + rand() * 0.08, 0.42, 0.2 + rand() * 0.1);
@@ -2125,6 +2173,15 @@ export function crearPrado() {
   function animar(t, posJugador, quatJugador, dt) {
     uniformesAire.uTiempo.value = t;
     uniformesViento.uTiempo.value = t;
+    // Horizonte sin costuras: el cielo (r=980) y el disco lejano
+    // (r=900) siguen al jugador en x/z, así su cara/orilla lejana
+    // nunca supera el far=1200 ni se ve el borde del mundo. Solo x/z:
+    // en y quedan fijos (cielo a 0, disco a -20) para que el
+    // degradado y el suelo lejano no suban y bajen con el vuelo.
+    if (posJugador) {
+      cielo.position.set(posJugador.x, 0, posJugador.z);
+      discoLejano.position.set(posJugador.x, -20, posJugador.z);
+    }
     // Viento base con ráfagas: calma relativa y empujones periódicos
     // (envolvente cúbica), sin fuerza exagerada constante.
     const empujon = Math.pow(Math.max(Math.sin(t * 0.13 + 0.8), 0), 3);

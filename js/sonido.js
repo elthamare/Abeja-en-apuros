@@ -514,5 +514,38 @@ export function crearSonido() {
     fuente.start(t);
   }
 
-  return { asegurar, zumbido, campana, iniciarMusica, actualizarMusica, disparo, salpicadura };
+  // Acierto en diana: campanita alegre (más aguda y con arpegio si se
+  // completa la diana). Color equivocado: «plof» grave y corto, suave.
+  function diana(completa = false) {
+    if (!asegurar()) return;
+    const t = ctx.currentTime;
+    const notas = completa ? [880, 1174.7, 1568] : [987.8, 1318.5];
+    notas.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const g = ctx.createGain();
+      const ti = t + i * 0.07;
+      g.gain.setValueAtTime(0.0001, ti);
+      g.gain.exponentialRampToValueAtTime(0.14, ti + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, ti + 0.45);
+      osc.connect(g); g.connect(master);
+      osc.start(ti); osc.stop(ti + 0.5);
+    });
+  }
+  function colorEquivocado() {
+    if (!asegurar()) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(220, t);
+    osc.frequency.exponentialRampToValueAtTime(130, t + 0.16);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.1, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    osc.connect(g); g.connect(master);
+    osc.start(t); osc.stop(t + 0.2);
+  }
+
+  return { asegurar, zumbido, campana, iniciarMusica, actualizarMusica, disparo, salpicadura, diana, colorEquivocado };
 }

@@ -4,7 +4,9 @@ import * as THREE from 'three';
 // prado y casa actual -> looping -> casa de piedra -> molino -> tractor ->
 // cobertizo -> estanque con puente -> vuelta a casa. Cada hito se rodea
 // o se pasa cerca con una curva amplísima; sin eses bruscas ni cambios
-// de dirección sin justificación física.
+// de dirección sin justificación física. Además del looping hay un
+// tonel (barrel roll) suave en la recta oeste, entre el molino y el
+// tractor: la otra pirueta del viaje, a media vuelta del looping.
 // Suavidad (contra los tirones):
 // - Posiciones suavizadas con gaussiana sobre el arco: la curvatura entra
 //   y sale tipo clotoide en todas las transiciones, incluido el cierre
@@ -53,6 +55,14 @@ const CONTROL = [
   [132, 17, -5], [98, 17, 12], [78, 17, 28], [72, 17, 45],
 ];
 const LOOP = { x: 72, y: 17, z: 80, r: 17 };
+// Tonel: centro en la recta oeste (la más recta del viaje: rumbo casi
+// constante y banking ~-5° durante todo el tramo, v=13,4 m/s), entre
+// el molino y el tractor. Se entra unos 140 m antes de pasar junto al
+// tractor y se sale ya derecho justo al llegar a él. Sentido -1: sigue
+// girando hacia el mismo lado que el banking de la recta. La recta este
+// tras el looping se descartó: el banking ya va por 20° a los 100 m y
+// quedaría pegado al looping (dos piruetas seguidas).
+const TONEL = { x: -269, z: 202, largo: 140, sentido: -1 };
 
 // Puntos densos del recorrido sin el looping (para el pasillo libre y la
 // hierba cercana en prado.js): muestreo de la curva de control.
@@ -167,7 +177,15 @@ function puntosSquad(qs) {
   const M = qs.length;
   const salida = [];
   for (let i = 0; i < M; i++) {
-    const q = qs[i], qPrev = qs[(i - 1 + M) % M], qNext = qs[(i + 1) % M];
+    const q = qs[i];
+    let qPrev = qs[(i - 1 + M) % M], qNext = qs[(i + 1) % M];
+    // Representante con el signo alineado a q: tras una vuelta completa
+    // (looping/tonel) el cuaternión continuo vuelve con el signo
+    // cambiado al cerrar el circuito (q y -q, misma orientación), y sin
+    // alinear, el logaritmo relativo daría ~360° y el punto squad del
+    // cierre saldría disparado (salto auditado de ~15° en el wrap).
+    if (qPrev.dot(q) < 0) qPrev = qPrev.clone().set(-qPrev.x, -qPrev.y, -qPrev.z, -qPrev.w);
+    if (qNext.dot(q) < 0) qNext = qNext.clone().set(-qNext.x, -qNext.y, -qNext.z, -qNext.w);
     const inv = q.clone().invert();
     const a = qLog(inv.clone().multiply(qNext));
     const b = qLog(inv.clone().multiply(qPrev));
@@ -266,19 +284,49 @@ export function crearCamino() {
   for (let i = 0; i < MUESTRAS; i++) {
     let fade = 1 - THREE.MathUtils.clamp((Math.abs(tan[i].y) - 0.25) / 0.45, 0, 1);
     fade *= 1 - mascaraLoop[i];
-    // Banking amplificado x2 respecto al físico puro: en las curvas
+    // Banking amplificado x2,8 respecto al físico puro: en las curvas
     // amplísimas del viaje el atan(v²κ/g) apenas llegaba a 12° y la
-    // cámara parecía girar en un solo eje. Con el doble, la inclinación
-    // se lee claramente (máx. ~24°) y sigue entrando/saliendo suave
-    // por la gaussiana σ=13 m anticipada.
-    const roll = Math.atan2(velocidad[i] * velocidad[i] * kappaLat[i], G) * 2.0 * fade;
+    // cámara parecía girar en un solo eje. Con x2,8 la inclinación se
+    // lee con ganas en las curvas amplias (máx. auditado ~32°, tope
+    // ROLL_MAX=34°) y sigue entrando/saliendo suave por la gaussiana
+    // σ=14 m anticipada: el roll rate en curva queda ~16°/s, sin picos.
+    const roll = Math.atan2(velocidad[i] * velocidad[i] * kappaLat[i], G) * 2.8 * fade;
     rollBruto[i] = THREE.MathUtils.clamp(roll, -ROLL_MAX, ROLL_MAX);
   }
-  const rollSuave = suavizarEscalar(rollBruto, 13 / ds); // σ=13 m
-  const anticipo = Math.round(9 / ds); // el horizonte se inclina 9 m antes
+  const rollSuave = suavizarEscalar(rollBruto, 14 / ds); // σ=14 m
+  const anticipo = Math.round(10 / ds); // el horizonte se inclina 10 m antes
   const rollFinal = new Float32Array(MUESTRAS);
   for (let i = 0; i < MUESTRAS; i++) {
     rollFinal[i] = rollSuave[(i + anticipo) % MUESTRAS];
+  }
+
+  // --- Tonel: giro completo sobre el eje de vuelo en la recta oeste ---
+  // Perfil smoothstep cúbico sobre el arco (derivada cero al entrar y
+  // al salir: el roll rate nace y muere sin tirón) repartido en 140 m
+  // (~10,4 s a 13,4 m/s; pico analítico 360·1,5/10,4 ≈ 52°/s en el
+  // centro, ya boca abajo). Se suma al banking como un ángulo más
+  // sobre el mismo eje: fuera de la ventana el perfil vale 0 y el
+  // salto de 360° al salir es la misma orientación (cos/sin), así que
+  // los cuaterniones quedan continuos y el squad C1 no se entera.
+  let iTonel = 0, mejorDTonel = Infinity;
+  for (let i = 0; i < MUESTRAS; i++) {
+    const d = (pos[i].x - TONEL.x) ** 2 + (pos[i].z - TONEL.z) ** 2;
+    if (d < mejorDTonel) { mejorDTonel = d; iTonel = i; }
+  }
+  const tonelPerfil = new Float32Array(MUESTRAS); // 0..1 dentro, 0 fuera
+  const tonelDeriv = new Float32Array(MUESTRAS); // derivada normalizada 0..1
+  const rollTotal = new Float32Array(MUESTRAS); // banking + tonel
+  for (let i = 0; i < MUESTRAS; i++) {
+    let di = i - iTonel;
+    if (di > MUESTRAS / 2) di -= MUESTRAS;
+    if (di < -MUESTRAS / 2) di += MUESTRAS;
+    const d = di * ds;
+    if (Math.abs(d) < TONEL.largo / 2) {
+      const f = (d + TONEL.largo / 2) / TONEL.largo;
+      tonelPerfil[i] = f * f * (3 - 2 * f); // smoothstep
+      tonelDeriv[i] = 4 * f * (1 - f); // 6f(1-f) / 1,5
+    }
+    rollTotal[i] = rollFinal[i] + TONEL.sentido * Math.PI * 2 * tonelPerfil[i];
   }
 
   // --- Marcos por transporte paralelo (sin torsión innecesaria) ---
@@ -305,7 +353,7 @@ export function crearCamino() {
     }
   }
 
-  // --- Cuaterniones finales: marco transportado + banking sobre el eje ---
+  // --- Cuaterniones finales: marco transportado + banking/tonel ---
   const cuaterniones = [];
   {
     const derecha = new THREE.Vector3(), arribaF = new THREE.Vector3();
@@ -314,7 +362,7 @@ export function crearCamino() {
     for (let i = 0; i < MUESTRAS; i++) {
       derecha.crossVectors(tan[i], arriba[i]).normalize();
       arribaF.crossVectors(derecha, tan[i]).normalize();
-      const cos = Math.cos(rollFinal[i]), sin = Math.sin(rollFinal[i]);
+      const cos = Math.cos(rollTotal[i]), sin = Math.sin(rollTotal[i]);
       derechaR.copy(derecha).multiplyScalar(cos).addScaledVector(arribaF, sin);
       arribaR.copy(arribaF).multiplyScalar(cos).addScaledVector(derecha, -sin);
       mat.makeBasis(derechaR, arribaR, tan[i].clone().negate());
@@ -332,11 +380,18 @@ export function crearCamino() {
   const cuaternionesSquad = puntosSquad(cuaterniones);
 
   // --- Intensidad de maniobra suavizada para la viñeta anti-mareo ---
+  // Incluye el tonel: su derivada normalizada (0 al entrar/salir, 1
+  // boca abajo) con raíz para que la viñeta ya esté puesta cuando el
+  // giro coge velocidad; la gaussiana σ=8 m la anticipa unos metros.
   const intensidadBruta = new Float32Array(MUESTRAS);
   for (let i = 0; i < MUESTRAS; i++) {
-    const porRoll = Math.abs(rollFinal[i]) / THREE.MathUtils.degToRad(28);
+    // Denominador 36° (antes 28°): con el banking nuevo (~33° máx) la
+    // intensidad saturaba a 1 en todas las curvas amplias.
+    const porRoll = Math.abs(rollFinal[i]) / THREE.MathUtils.degToRad(36);
     const porVertical = THREE.MathUtils.clamp((Math.abs(tan[i].y) - 0.25) / 0.75, 0, 1);
-    intensidadBruta[i] = THREE.MathUtils.clamp(Math.max(porRoll, porVertical), 0, 1);
+    const porTonel = 0.92 * Math.sqrt(tonelDeriv[i]);
+    intensidadBruta[i] = THREE.MathUtils.clamp(
+      Math.max(porRoll, porVertical, porTonel), 0, 1);
   }
   const intensidad = suavizarEscalar(intensidadBruta, 8 / ds);
 
@@ -356,9 +411,22 @@ export function crearCamino() {
     return THREE.MathUtils.clamp(catmullEscalar(intensidad, i, f), 0, 1);
   }
 
+  // Fase del tonel (0 fuera, 0..1 dentro) calculada analíticamente
+  // sobre el arco: interpolar el array con Catmull-Rom mezclaría el
+  // 1 de la salida con el 0 de fuera y la fase retrocedería.
+  function tonelEn(u) {
+    let d = (((u % 1) + 1) % 1) * longitud - iTonel * ds;
+    if (d > longitud / 2) d -= longitud;
+    if (d < -longitud / 2) d += longitud;
+    if (Math.abs(d) >= TONEL.largo / 2) return 0;
+    const f = (d + TONEL.largo / 2) / TONEL.largo;
+    return f * f * (3 - 2 * f);
+  }
+
   // Pose C1: Hermite en posición (tangentes por ds) y squad en orientación.
   // Continua en posición, dirección y velocidad angular: sin micro-tirones
   // entre muestras. dt se mantiene en la firma por compatibilidad.
+  // roll = banking (sin el tonel); tonel = fase 0..1 de la pirueta.
   function poseEn(u, _dt) {
     const { i, j, f } = indice(u);
     const f2 = f * f, f3 = f2 * f;
@@ -373,6 +441,7 @@ export function crearCamino() {
       cuaternion: squad(cuaterniones[i], cuaterniones[j],
         cuaternionesSquad[i], cuaternionesSquad[j], f),
       roll: catmullEscalar(rollFinal, i, f),
+      tonel: tonelEn(u),
     };
   }
 
@@ -388,5 +457,8 @@ export function crearCamino() {
   });
   const inicioU = hitos[0].u;
 
-  return { longitud, velocidadEn, poseEn, intensidadEn, hitos, inicioU };
+  return {
+    longitud, velocidadEn, poseEn, intensidadEn, hitos, inicioU,
+    tonel: { u: iTonel / MUESTRAS, largo: TONEL.largo },
+  };
 }
