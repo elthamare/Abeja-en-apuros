@@ -1,41 +1,41 @@
 import * as THREE from 'three';
 
-// Camino de vuelo coreografiado del prado: circuito cerrado con giros amplios,
-// un picado, una subida y un looping completo.
+// Camino de vuelo del prado, rediseñado para la primera versión buena:
+// MENOS giros y cada giro con justificación física y entrada larga.
 //
-// Justificación física de cada giro (segunda corrección, tras auditoría
-// numérica completa por arco a velocidad real):
-// - La primera corrección dejó picos que aún se sentían: yaw 45°/s en el
-//   fondo del picado, roll 23-25°/s a la salida del looping y en el cierre,
-//   pitch 107°/s dentro del looping (demasiado rápido para r=11) y, sobre
-//   todo, un límite de aceleración longitudinal mal escalado
-//   (dv <= a·ds en vez de dv <= a·ds/v): la velocidad cambiaba hasta a
-//   32 m/s² en el cierre del circuito y a la salida del looping. Eso era
-//   el tirón que quedaba. También había un punto duplicado al cerrar el
-//   círculo del looping, que metía un quiebro de curvatura en la salida.
-// - Ahora: posiciones muestreadas por arco y suavizadas con gaussiana
-//   (σ=4 m) a lo largo del recorrido —transiciones de curvatura tipo
-//   clotoide, entradas/salidas de pirueta largas y tangentes—; looping
-//   más grande (r=14) sin punto duplicado; velocidad limitada por yaw
-//   (≤28°/s de diseño), pitch (≤27°/s fuera, ≤75°/s en el looping),
-//   aceleración lateral y aceleración longitudinal REAL (≤1,8 m/s²,
-//   pasadas ida y vuelta); banking físico con kernel gaussiano (σ=8 m,
-//   sin los escalones de la media móvil) anticipado 6 m; máscara del
-//   looping suavizada para que nada cambie de golpe al entrar/salir.
-// Verificación numérica (auditoría por arco, antes -> después):
-// fuera del looping: yaw 45 -> 32°/s, pitch 29 -> 17°/s,
-// roll 23 -> 10°/s, dv/dt 32 -> 1,8 m/s², jerk (ventana 2 m)
-// 426 -> ~15 m/s³; en el looping: pitch 107 -> 63°/s continuo,
-// sin picos en entrada/salida. Radio mínimo fuera: 10,7 -> 16,1 m.
+// Circuito ovalado tipo estadio, enorme para que las curvas sean lentas:
+// - Dos rectas largas (x=±58, z de -72 a 72) unidas por semicírculos de
+//   radio 58 m: el rumbo cambia a ~12°/s, sin eses ni cambios de signo
+//   de curvatura en todo el recorrido.
+// - Una sola pirueta protagonista: el looping (r=17) en mitad de la recta
+//   este, con 72 m de aproximación recta y 72 m de salida recta.
+// - Un picado suave en la recta oeste (baja de 17 a 11 m y vuelve, en
+//   116 m de recorrido): cabeceo máximo ~10°.
+// Suavidad (contra los tirones que quedaban):
+// - Posiciones suavizadas con gaussiana σ=9 m sobre el arco: la curvatura
+//   entra y sale tipo clotoide en todas las transiciones, incluido el
+//   cierre del circuito y la entrada/salida del looping.
+// - Marcos por transporte paralelo precalculados; banking físico
+//   atan(v²·κ/g) con gaussiana σ=13 m anticipada 9 m.
+// - Velocidad limitada por yaw ≤17°/s de diseño, pitch ≤13°/s fuera del
+//   looping (≤36°/s de diseño dentro), aceleración lateral ≤2,6 m/s² y
+//   longitudinal real ≤1,1 m/s² de diseño.
+// - Interpolación C1 entre muestras (Hermite en posición, squad en
+//   cuaterniones, Catmull-Rom en escalares): la velocidad angular no
+//   salta de muestra en muestra, que era un micro-tirón cada ~25 ms.
+// Auditoría numérica por arco a velocidad real: ver README.
 
-const MUESTRAS = 1600;
+const MUESTRAS = 5400;
 const G = 9.8;
-const ROLL_MAX = THREE.MathUtils.degToRad(32);
-const ACEL_LATERAL_MAX = 4.2; // m/s²
-const ACEL_LONG_MAX = 1.8; // m/s² reales: dv <= a·ds/v
-const YAW_MAX = THREE.MathUtils.degToRad(28); // diseño; pico medido 32
-const PITCH_MAX = THREE.MathUtils.degToRad(27);
-const PITCH_LOOP = THREE.MathUtils.degToRad(75);
+const ROLL_MAX = THREE.MathUtils.degToRad(24);
+const ACEL_LATERAL_MAX = 2.6; // m/s²
+const ACEL_LONG_MAX = 1.1; // m/s² reales: dv <= a·ds/v
+const YAW_MAX = THREE.MathUtils.degToRad(17); // diseño; límite pedido 20
+const PITCH_MAX = THREE.MathUtils.degToRad(13); // diseño; límite pedido 15
+const PITCH_LOOP = THREE.MathUtils.degToRad(36);
+
+// Geometría del óvalo (la usa también prado.js para el pasillo libre).
+export const OVALO = { semiancho: 58, semilargo: 72, altura: 17, loopZ: 0, loopR: 17 };
 
 // Suavizado gaussiano periódico sobre un array de escalares.
 function suavizarEscalar(valores, sigmaMuestras) {
@@ -99,70 +99,113 @@ function remuestrear(puntos, M) {
   return { puntos: salida, longitud };
 }
 
-export function crearCamino() {
+// Puntos densos del óvalo analítico (sin CatmullRom: la forma es exacta y
+// el suavizado gaussiano posterior redondea las uniones).
+function puntosDelOvalo() {
+  const { semiancho: A, semilargo: L, altura: Y, loopZ, loopR: r } = OVALO;
   const puntos = [];
   const P = (x, y, z) => puntos.push(new THREE.Vector3(x, y, z));
 
-  // Salida y cierre forman una sola curva suave (sin quiebro al cerrar el
-  // circuito): el último punto enlaza con el primero con radio amplio.
-  P(6, 10, 60);
-  P(-8, 10, 48);
-  P(-22, 11.5, 28);
-  P(-32, 13, 6);
-  // Curva amplia a la izquierda (banking progresivo).
-  P(-36, 14.5, -16);
-  P(-30, 15.5, -36);
-  P(-16, 15, -50);
-  // Picado ancho hacia el suelo entre la hierba y subida gradual: el fondo
-  // tiene radio grande para que el yaw no pase de ~32°/s.
-  P(0, 13, -59);
-  P(16, 9.5, -63);
-  P(30, 6.5, -53);
-  P(39, 8.5, -38);
-  P(43, 13, -22);
-  P(44, 17.5, -8);
-  // Aproximación al looping: recto, nivelado y en el sentido de vuelo (+Z).
-  P(44, 20, 6);
-  // Looping completo r=14 en el plano YZ: entrada por abajo avanzando
-  // hacia +Z. SIN duplicar el punto de cierre del círculo (eso metía un
-  // quiebro de curvatura a la salida). y = cy - r·cos(θ), z = cz + r·sin(θ).
-  const cx = 44, cy = 34, cz = 22, r = 14;
-  const N = 16;
-  for (let i = 0; i < N; i++) {
-    const th = (i / N) * Math.PI * 2;
-    P(cx, cy - r * Math.cos(th), cz + r * Math.sin(th));
+  // Recta este, mitad sur: aproximación recta y larga al looping (+Z).
+  for (let z = -L; z <= loopZ; z += 2) P(A, Y, z);
+  // Looping completo en el plano YZ, entrada por abajo avanzando a +Z:
+  // y = Y + r(1-cos θ), z = loopZ + r·sin θ. Sin duplicar el cierre.
+  const N_LOOP = 72;
+  for (let i = 1; i <= N_LOOP; i++) {
+    const th = (i / N_LOOP) * Math.PI * 2;
+    P(A, Y + r * (1 - Math.cos(th)), loopZ + r * Math.sin(th));
   }
-  // Salida del looping y curva amplia de vuelta a casa.
-  P(43, 19, 40);
-  P(35, 15.5, 53);
-  P(20, 12, 61);
+  // Recta este, mitad norte: salida recta y larga.
+  for (let z = loopZ + 2; z <= L; z += 2) P(A, Y, z);
+  // Semicírculo norte (radio A): de la recta este a la oeste.
+  const N_CURVA = 90;
+  for (let i = 1; i <= N_CURVA; i++) {
+    const phi = (i / N_CURVA) * Math.PI;
+    P(A * Math.cos(phi), Y, L + A * Math.sin(phi));
+  }
+  // Recta oeste (-Z) con el picado suave: coseno de 116 m de largo,
+  // baja 6 m en el centro y vuelve sin quiebros.
+  for (let z = L - 2; z >= -L; z -= 2) {
+    const bajada = Math.abs(z) < 58 ? 6 * (0.5 + 0.5 * Math.cos(Math.PI * z / 58)) : 0;
+    P(-A, Y - bajada, z);
+  }
+  // Semicírculo sur: cierra el circuito enlazando con el primer punto.
+  for (let i = 1; i < N_CURVA; i++) {
+    const phi = Math.PI + (i / N_CURVA) * Math.PI;
+    P(A * Math.cos(phi), Y, -L + A * Math.sin(phi));
+  }
+  return puntos;
+}
 
-  const curva = new THREE.CatmullRomCurve3(puntos, true, 'centripetal', 0.5);
+// --- Squad: interpolación C1 de cuaterniones (Shoemake) ---
+function qLog(q) {
+  const s = Math.sqrt(Math.max(0, 1 - q.w * q.w));
+  if (s < 1e-6) return new THREE.Vector3(q.x, q.y, q.z);
+  const a = Math.acos(THREE.MathUtils.clamp(q.w, -1, 1)) / s;
+  return new THREE.Vector3(q.x * a, q.y * a, q.z * a);
+}
+function qExp(v) {
+  const a = v.length();
+  if (a < 1e-6) return new THREE.Quaternion(v.x, v.y, v.z, 1).normalize();
+  const s = Math.sin(a) / a;
+  return new THREE.Quaternion(v.x * s, v.y * s, v.z * s, Math.cos(a));
+}
+function puntosSquad(qs) {
+  const M = qs.length;
+  const salida = [];
+  for (let i = 0; i < M; i++) {
+    const q = qs[i], qPrev = qs[(i - 1 + M) % M], qNext = qs[(i + 1) % M];
+    const inv = q.clone().invert();
+    const a = qLog(inv.clone().multiply(qNext));
+    const b = qLog(inv.clone().multiply(qPrev));
+    const suma = a.add(b).multiplyScalar(-0.25);
+    salida.push(q.clone().multiply(qExp(suma)));
+  }
+  return salida;
+}
+function squad(q0, q1, s0, s1, f) {
+  const a = q0.clone().slerp(q1, f);
+  const b = s0.clone().slerp(s1, f);
+  return a.slerp(b, 2 * f * (1 - f));
+}
+// Catmull-Rom escalar periódico (C1) para velocidad/intensidad/roll.
+function catmullEscalar(valores, i, f) {
+  const M = valores.length;
+  const p0 = valores[(i - 1 + M) % M], p1 = valores[i];
+  const p2 = valores[(i + 1) % M], p3 = valores[(i + 2) % M];
+  const f2 = f * f, f3 = f2 * f;
+  return 0.5 * ((2 * p1) + (-p0 + p2) * f +
+    (2 * p0 - 5 * p1 + 4 * p2 - p3) * f2 +
+    (-p0 + 3 * p1 - 3 * p2 + p3) * f3);
+}
 
-  // --- Muestreo por arco + suavizado gaussiano de posiciones (σ=4 m) ---
-  // Redondea todas las transiciones de curvatura: ninguna maniobra entra
-  // ni sale de golpe, tampoco el looping ni el cierre del circuito.
-  let pos = [];
-  for (let i = 0; i < MUESTRAS; i++) pos.push(curva.getPointAt(i / MUESTRAS));
-  let longitud = curva.getLength();
-  pos = suavizarVectores(pos, 4 / (longitud / MUESTRAS));
+export function crearCamino() {
+  const { semiancho: A, altura: Y, loopZ, loopR: r } = OVALO;
+
+  // --- Muestreo por arco + suavizado gaussiano de posiciones (σ=9 m) ---
+  let { puntos: pos, longitud } = remuestrear(puntosDelOvalo(), MUESTRAS);
+  pos = suavizarVectores(pos, 9 / (longitud / MUESTRAS));
   ({ puntos: pos, longitud } = remuestrear(pos, MUESTRAS));
   const ds = longitud / MUESTRAS;
 
-  // --- Tangentes y curvatura (suavizada, σ=2,5 m) ---
+  // --- Tangentes y curvatura (suavizada, σ=3 m) ---
   const tan = [];
   for (let i = 0; i < MUESTRAS; i++) {
     const a = pos[(i - 1 + MUESTRAS) % MUESTRAS];
     const b = pos[(i + 1) % MUESTRAS];
     tan.push(b.clone().sub(a).divideScalar(2 * ds).normalize());
   }
+  // Tangentes suavizadas (σ=2 m): sin ruido muestra a muestra en la
+  // orientación, que se notaba como micro-tirón en lo alto del looping.
+  const tanSuave = suavizarVectores(tan, 2 / ds);
+  for (let i = 0; i < MUESTRAS; i++) tan[i] = tanSuave[i].normalize();
   let dT = [];
   for (let i = 0; i < MUESTRAS; i++) {
     const a = tan[(i - 1 + MUESTRAS) % MUESTRAS];
     const b = tan[(i + 1) % MUESTRAS];
     dT.push(b.clone().sub(a).divideScalar(2 * ds));
   }
-  dT = suavizarVectores(dT, 2.5 / ds);
+  dT = suavizarVectores(dT, 3 / ds);
 
   const kappaLat = new Float32Array(MUESTRAS); // >0 girando a la izquierda
   const kappaVert = new Float32Array(MUESTRAS); // curvatura de pitch
@@ -176,27 +219,26 @@ export function crearCamino() {
     const arribaRef = new THREE.Vector3().crossVectors(derecha, tan[i]);
     kappaVert[i] = dT[i].dot(arribaRef);
     mascaraLoopBruta[i] =
-      Math.abs(pos[i].x - cx) < 4 && pos[i].z > cz - r - 4 &&
-      pos[i].z < cz + r + 4 && pos[i].y >= 19 ? 1 : 0;
+      Math.abs(pos[i].x - A) < 7 && Math.abs(pos[i].z - loopZ) < r + 9 &&
+      pos[i].y >= Y - 1 ? 1 : 0;
   }
-  // Máscara del looping suavizada (σ=6 m): los límites cambian gradualmente.
-  const mascaraLoop = suavizarEscalar(mascaraLoopBruta, 6 / ds);
+  // Máscara del looping suavizada (σ=9 m): los límites cambian gradualmente.
+  const mascaraLoop = suavizarEscalar(mascaraLoopBruta, 9 / ds);
 
-  // --- Velocidad: pendiente + límites físicos de yaw/pitch/aceleración ---
+  // --- Velocidad: base agradable + límites físicos estrictos ---
   let velocidad = new Float32Array(MUESTRAS);
   for (let i = 0; i < MUESTRAS; i++) {
-    const porPendiente = 12.5 - tan[i].y * 5; // picado acelera, subida frena
-    const limYaw = YAW_MAX / Math.max(0.003, Math.abs(kappaLat[i]));
+    const porPendiente = 12.5 - tan[i].y * 4; // picado acelera un poco
+    const limYaw = YAW_MAX / Math.max(0.002, Math.abs(kappaLat[i]));
     const pitchLim = PITCH_MAX + (PITCH_LOOP - PITCH_MAX) * mascaraLoop[i];
-    const limPitch = pitchLim / Math.max(0.003, Math.abs(kappaVert[i]));
-    const limLat = Math.sqrt(ACEL_LATERAL_MAX / Math.max(0.003, Math.abs(kappaLat[i])));
+    const limPitch = pitchLim / Math.max(0.002, Math.abs(kappaVert[i]));
+    const limLat = Math.sqrt(ACEL_LATERAL_MAX / Math.max(0.002, Math.abs(kappaLat[i])));
     velocidad[i] = THREE.MathUtils.clamp(
-      Math.min(porPendiente, limYaw, limPitch, limLat), 7, 17);
+      Math.min(porPendiente, limYaw, limPitch, limLat), 8, 13.5);
   }
-  velocidad = suavizarEscalar(velocidad, 5 / ds);
-  // Aceleración longitudinal REAL: dv <= a·dt = a·ds/v. Pasadas en ambos
-  // sentidos para que ningún par de muestras vecinas quede fuera de límite.
-  for (let pasada = 0; pasada < 6; pasada++) {
+  velocidad = suavizarEscalar(velocidad, 7 / ds);
+  // Aceleración longitudinal REAL: dv <= a·dt = a·ds/v, pasadas ida/vuelta.
+  for (let pasada = 0; pasada < 8; pasada++) {
     for (let k = 0; k < 2 * MUESTRAS; k++) {
       const i = k < MUESTRAS ? k : 2 * MUESTRAS - 1 - k;
       const j = (i + 1) % MUESTRAS;
@@ -209,15 +251,13 @@ export function crearCamino() {
   // --- Banking físico: atan(v²·κ_lateral/g), gaussiano y anticipado ---
   const rollBruto = new Float32Array(MUESTRAS);
   for (let i = 0; i < MUESTRAS; i++) {
-    // Sin banking extra en maniobras verticales ni en el looping: ahí
-    // manda el transporte paralelo. La máscara suavizada evita escalones.
-    let fade = 1 - THREE.MathUtils.clamp((Math.abs(tan[i].y) - 0.3) / 0.45, 0, 1);
+    let fade = 1 - THREE.MathUtils.clamp((Math.abs(tan[i].y) - 0.25) / 0.45, 0, 1);
     fade *= 1 - mascaraLoop[i];
     const roll = Math.atan2(velocidad[i] * velocidad[i] * kappaLat[i], G) * fade;
     rollBruto[i] = THREE.MathUtils.clamp(roll, -ROLL_MAX, ROLL_MAX);
   }
-  const rollSuave = suavizarEscalar(rollBruto, 8 / ds); // σ=8 m, sin escalones
-  const anticipo = Math.round(6 / ds); // el horizonte se inclina 6 m antes
+  const rollSuave = suavizarEscalar(rollBruto, 13 / ds); // σ=13 m
+  const anticipo = Math.round(9 / ds); // el horizonte se inclina 9 m antes
   const rollFinal = new Float32Array(MUESTRAS);
   for (let i = 0; i < MUESTRAS; i++) {
     rollFinal[i] = rollSuave[(i + anticipo) % MUESTRAS];
@@ -263,15 +303,24 @@ export function crearCamino() {
       cuaterniones.push(new THREE.Quaternion().setFromRotationMatrix(mat));
     }
   }
+  // Continuidad de hemisferio: q y -q son la misma rotación, pero squad
+  // necesita signos coherentes entre muestras vecinas o salta.
+  for (let i = 1; i < MUESTRAS; i++) {
+    if (cuaterniones[i].dot(cuaterniones[i - 1]) < 0) {
+      const q = cuaterniones[i];
+      q.set(-q.x, -q.y, -q.z, -q.w);
+    }
+  }
+  const cuaternionesSquad = puntosSquad(cuaterniones);
 
   // --- Intensidad de maniobra suavizada para la viñeta anti-mareo ---
   const intensidadBruta = new Float32Array(MUESTRAS);
   for (let i = 0; i < MUESTRAS; i++) {
     const porRoll = Math.abs(rollFinal[i]) / ROLL_MAX;
-    const porVertical = THREE.MathUtils.clamp((Math.abs(tan[i].y) - 0.3) / 0.7, 0, 1);
+    const porVertical = THREE.MathUtils.clamp((Math.abs(tan[i].y) - 0.25) / 0.75, 0, 1);
     intensidadBruta[i] = THREE.MathUtils.clamp(Math.max(porRoll, porVertical), 0, 1);
   }
-  const intensidad = suavizarEscalar(intensidadBruta, 6 / ds);
+  const intensidad = suavizarEscalar(intensidadBruta, 8 / ds);
 
   function indice(u) {
     const x = ((u % 1) + 1) % 1 * MUESTRAS;
@@ -280,25 +329,34 @@ export function crearCamino() {
   }
 
   function velocidadEn(u) {
-    const { i, j, f } = indice(u);
-    return velocidad[i] * (1 - f) + velocidad[j] * f;
+    const { i, f } = indice(u);
+    return catmullEscalar(velocidad, i, f);
   }
 
   function intensidadEn(u) {
-    const { i, j, f } = indice(u);
-    return intensidad[i] * (1 - f) + intensidad[j] * f;
+    const { i, f } = indice(u);
+    return THREE.MathUtils.clamp(catmullEscalar(intensidad, i, f), 0, 1);
   }
 
-  // Pose interpolada entre muestras: continua por construcción, sin estado
-  // temporal (dt ya no influye; se mantiene en la firma por compatibilidad).
+  // Pose C1: Hermite en posición (tangentes por ds) y squad en orientación.
+  // Continua en posición, dirección y velocidad angular: sin micro-tirones
+  // entre muestras. dt se mantiene en la firma por compatibilidad.
   function poseEn(u, _dt) {
     const { i, j, f } = indice(u);
+    const f2 = f * f, f3 = f2 * f;
+    const h00 = 2 * f3 - 3 * f2 + 1, h10 = f3 - 2 * f2 + f;
+    const h01 = -2 * f3 + 3 * f2, h11 = f3 - f2;
+    const posicion = pos[i].clone().multiplyScalar(h00)
+      .addScaledVector(tan[i], h10 * ds)
+      .addScaledVector(pos[j], h01)
+      .addScaledVector(tan[j], h11 * ds);
     return {
-      posicion: pos[i].clone().lerp(pos[j], f),
-      cuaternion: cuaterniones[i].clone().slerp(cuaterniones[j], f),
-      roll: rollFinal[i] * (1 - f) + rollFinal[j] * f,
+      posicion,
+      cuaternion: squad(cuaterniones[i], cuaterniones[j],
+        cuaternionesSquad[i], cuaternionesSquad[j], f),
+      roll: catmullEscalar(rollFinal, i, f),
     };
   }
 
-  return { curva, longitud, velocidadEn, poseEn, intensidadEn };
+  return { longitud, velocidadEn, poseEn, intensidadEn };
 }
