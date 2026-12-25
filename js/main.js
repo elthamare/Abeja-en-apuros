@@ -3,7 +3,7 @@ import { crearAbeja } from './abeja.js';
 import { crearPrado } from './prado.js';
 import { crearCamino } from './camino.js';
 import { crearSonido } from './sonido.js';
-import { crearPintura, COLOR_IZQUIERDA, COLOR_DERECHA } from './pintura.js';
+import { crearPintura, COLOR_IZQUIERDA, COLOR_DERECHA, VELOCIDAD_BOLA, GRAVEDAD_BOLA } from './pintura.js';
 import { crearDianas } from './dianas.js';
 
 // Abeja en apuros V0: vuelo sobre raíles en WebXR (Quest 3) con fallback
@@ -233,6 +233,7 @@ function puntosTotales() {
   const base = Math.max(0, marcador.base - marcador.penalizaciones);
   const ratio = marcador.disparos > 0 ? marcador.aciertos / marcador.disparos : 0;
   return { base, ratio, bonus: Math.round(base * 0.5 * ratio),
+    puntosDianas: marcador.base, penalizaciones: marcador.penalizaciones,
     total: base + Math.round(base * 0.5 * ratio) };
 }
 function alImpactarPintura(impacto) {
@@ -269,70 +270,88 @@ function reiniciarPartida() {
 // --- Pantalla final de vuelta: estadísticas por zona y globales ---
 function crearPantallaFinal() {
   const c = document.createElement('canvas');
-  c.width = 1280; c.height = 900;
+  c.width = 1600; c.height = 1125;
   const textura = new THREE.CanvasTexture(c);
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.53),
+  textura.colorSpace = THREE.SRGBColorSpace;
+  textura.anisotropy = 4;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(4.3, 3.02),
     new THREE.MeshBasicMaterial({ map: textura, transparent: true, depthWrite: false }));
-  mesh.position.set(0, 0.75, -4.2);
+  mesh.position.set(0, 0.72, -4.6);
   mesh.visible = false;
   mesh.renderOrder = 50;
   // Botones 3D seleccionables con rayo de mando / clic en escritorio.
   function boton(texto, x, activo) {
     const bc = document.createElement('canvas');
-    bc.width = 512; bc.height = 140;
+    bc.width = 640; bc.height = 170;
     const g = bc.getContext('2d');
     g.fillStyle = activo ? '#ffd23f' : 'rgba(120,110,130,0.55)';
-    g.beginPath(); g.roundRect(6, 6, 500, 128, 64); g.fill();
+    g.beginPath(); g.roundRect(8, 8, 624, 154, 77); g.fill();
     g.fillStyle = activo ? '#2a1a05' : '#d8d0e0';
-    g.font = 'bold 54px Georgia, serif';
+    g.font = 'bold 68px Georgia, serif';
     g.textAlign = 'center';
-    g.fillText(texto, 256, 90);
-    const b = new THREE.Mesh(new THREE.PlaneGeometry(1.45, 0.4),
+    g.fillText(texto, 320, 110);
+    const b = new THREE.Mesh(new THREE.PlaneGeometry(1.62, 0.43),
       new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(bc),
         transparent: true, depthWrite: false }));
-    b.position.set(x, -0.85, 0.02);
+    b.position.set(x, -1.18, 0.02);
     b.renderOrder = 51;
     mesh.add(b);
     return b;
   }
-  const btnRepetir = boton('↻ Repetir', -0.85, true);
-  const btnContinuar = boton('Continuar →', 0.85, false);
+  const btnRepetir = boton('↻ Repetir', -0.95, true);
+  const btnContinuar = boton('Continuar →', 0.95, false);
   function mostrar() {
     const g = c.getContext('2d');
-    const { base, ratio, bonus, total } = puntosTotales();
-    g.clearRect(0, 0, 1280, 900);
-    g.fillStyle = 'rgba(26,16,38,0.88)';
-    g.beginPath(); g.roundRect(10, 10, 1260, 880, 48); g.fill();
-    g.strokeStyle = 'rgba(255,210,63,0.85)'; g.lineWidth = 6; g.stroke();
+    const { base, ratio, bonus, total, puntosDianas, penalizaciones } = puntosTotales();
+    const zonas = dianas.resumen();
+    const acertadas = zonas.reduce((n, z) => n + z.acertadas, 0);
+    const totalDianas = zonas.reduce((n, z) => n + z.total, 0);
+    g.clearRect(0, 0, 1600, 1125);
+    g.fillStyle = 'rgba(24,14,36,0.94)';
+    g.beginPath(); g.roundRect(12, 12, 1576, 1101, 54); g.fill();
+    g.strokeStyle = 'rgba(255,210,63,0.9)'; g.lineWidth = 7; g.stroke();
     g.textAlign = 'center';
     g.fillStyle = '#ffd23f';
-    g.font = 'bold 84px Georgia, serif';
-    g.fillText('🏁 Vuelta completada', 640, 112);
-    g.fillStyle = '#f4ead5';
-    g.font = '46px Georgia, serif';
-    let y = 196;
-    dianas.resumen().forEach((z) => {
-      g.fillText(z.zona + ':  ' + z.acertadas + '/' + z.total +
-        ' dianas · ' + z.puntos + ' pts', 640, y);
-      y += 62;
-    });
-    y += 18;
+    g.font = 'bold 78px Georgia, serif';
+    g.fillText('🏁 Vuelta completada', 800, 104);
+    // Total protagonista, lo primero que se lee.
+    g.fillStyle = '#ffffff';
+    g.font = 'bold 168px Georgia, serif';
+    g.fillText(total + ' puntos', 800, 268);
     g.fillStyle = '#ffe9a8';
     g.font = 'bold 54px Georgia, serif';
-    g.fillText('Disparos ' + marcador.disparos + ' · Aciertos ' + marcador.aciertos +
-      ' · Precisión ' + Math.round(ratio * 100) + ' %', 640, y);
-    y += 72;
-    g.font = '42px Georgia, serif';
+    g.fillText(acertadas + ' de ' + totalDianas + ' dianas · Precisión ' +
+      Math.round(ratio * 100) + ' %', 800, 344);
+    // Desglose por zona en dos columnas, letra grande y contraste alto.
+    g.font = '50px Georgia, serif';
+    zonas.forEach((z, i) => {
+      const x = i % 2 === 0 ? 410 : 1190;
+      const y = 448 + Math.floor(i / 2) * 82;
+      g.fillStyle = '#f4ead5';
+      g.fillText(z.zona.replace('La ', '').replace('El ', ''), x, y);
+      g.fillStyle = z.acertadas === z.total ? '#8fe388' : '#ffd23f';
+      g.font = 'bold 54px Georgia, serif';
+      g.fillText(z.acertadas + '/' + z.total + ' · ' + z.puntos + ' pts', x, y + 58);
+      g.font = '50px Georgia, serif';
+    });
+    // Cómo se calcula, en lenguaje simple y paso a paso.
+    let y = 748;
     g.fillStyle = '#e8dcc0';
-    g.fillText('Base ' + base + ' + bonus precisión ' + bonus +
-      '  (base × 0,5 × aciertos/disparos)', 640, y);
-    y += 96;
-    g.fillStyle = '#ffd23f';
-    g.font = 'bold 96px Georgia, serif';
-    g.fillText(total + ' puntos', 640, y);
-    g.font = '38px Georgia, serif';
-    g.fillStyle = '#b8a888';
-    g.fillText('Apunta y pulsa el gatillo · Continuar: próximamente', 640, 862);
+    g.font = '48px Georgia, serif';
+    g.fillText('Dianas: ' + puntosDianas + ' pts' +
+      (penalizaciones ? '  −  color equivocado: ' + penalizaciones + ' pts' : '') +
+      '  =  ' + base + ' pts', 800, y);
+    y += 68;
+    g.fillText('Bonus de precisión: +' + bonus + ' pts  (' +
+      marcador.aciertos + ' aciertos de ' + marcador.disparos +
+      ' disparos; acierta todo y suma un 50 % más)', 800, y);
+    y += 68;
+    g.fillStyle = '#ffffff';
+    g.font = 'bold 56px Georgia, serif';
+    g.fillText(base + ' + ' + bonus + ' = ' + total + ' puntos', 800, y);
+    g.font = '40px Georgia, serif';
+    g.fillStyle = '#c9b995';
+    g.fillText('Apunta a un botón y pulsa el gatillo', 800, 1012);
     textura.needsUpdate = true;
     mesh.visible = true;
   }
@@ -354,9 +373,11 @@ function empezarVuelo() {
 }
 
 // --- Disparo de pintura con ambos mandos ---
-// Un color por mano (rosa izquierda, cian derecha), línea de apuntado
-// fina y tenue que se desvanece, gatillo para disparar (mantener =
-// ráfaga suave). Sin temblor de cámara: mareaba.
+// Un color por mano (rosa izquierda, cian derecha), guía fina y tenue
+// que insinúa la curva balística de la bola, y cadencia tranquila:
+// una bola cada CADENCIA_DISPARO por mano, como lanzar pintura, no
+// una ametralladora. Sin temblor de cámara: mareaba.
+const CADENCIA_DISPARO = 0.62; // s entre bolas de la misma mano
 
 const velocidadVuelo = new THREE.Vector3();
 const _origen = new THREE.Vector3(), _direccion = new THREE.Vector3(),
@@ -371,33 +392,58 @@ function dispararDesde(objeto, color) {
   if (volando && !vueltaTerminada) marcador.disparos++;
 }
 function lineaApuntado(color) {
-  // Línea corta con degradado a transparente (colores de vértice con
-  // blending aditivo): se intuye dónde apuntas sin definirlo demasiado.
+  // Guía curva muy tenue: sigue la trayectoria balística prevista
+  // (velocidad de salida + inercia del vuelo + caída suave) y se
+  // desvanece, sin punto al final: solo insinúa dónde caerá la bola.
+  // Las posiciones se recalculan cada frame en actualizarGuia().
+  const SEG = 22;
   const geo = new THREE.BufferGeometry();
-  const puntos = [];
+  const puntos = new Float32Array((SEG + 1) * 3);
   const colores = [];
-  const SEG = 12, LARGO = 17;
   for (let i = 0; i <= SEG; i++) {
     const f = i / SEG;
-    puntos.push(0, 0, -f * LARGO);
-    const brillo = Math.pow(1 - f, 1.8) * 0.5;
+    puntos[i * 3 + 2] = -f * 17;
+    const brillo = Math.pow(1 - f, 1.7) * 0.42;
     colores.push(color.r * brillo, color.g * brillo, color.b * brillo);
   }
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(puntos, 3));
+  geo.setAttribute('position', new THREE.BufferAttribute(puntos, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colores, 3));
   const linea = new THREE.Line(geo, new THREE.LineBasicMaterial({
-    vertexColors: true, transparent: true, opacity: 0.55,
+    vertexColors: true, transparent: true, opacity: 0.5,
     blending: THREE.AdditiveBlending, depthWrite: false,
   }));
   linea.frustumCulled = false;
-  // Puntero suave al final de la línea.
-  const punto = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8),
-    new THREE.MeshBasicMaterial({
-      color, transparent: true, opacity: 0.4, depthWrite: false,
-    }));
-  punto.position.z = -LARGO;
-  linea.add(punto);
+  linea.userData.segmentos = SEG;
   return linea;
+}
+const _puntoGuia = new THREE.Vector3(), _velGuia = new THREE.Vector3(),
+  _localGuia = new THREE.Vector3();
+function actualizarGuia(estadoMando) {
+  const linea = estadoMando.linea;
+  if (!linea) return;
+  const mando = estadoMando.mando;
+  mando.getWorldPosition(_origen);
+  mando.getWorldQuaternion(_cuat);
+  _direccion.set(0, 0, -1).applyQuaternion(_cuat);
+  // Misma salida que dispararDesde: un poco por delante de la mano,
+  // velocidad de la bola más la inercia del vuelo, caída GRAVEDAD_BOLA.
+  _puntoGuia.copy(_origen).addScaledVector(_direccion, 0.4);
+  _velGuia.copy(_direccion).multiplyScalar(VELOCIDAD_BOLA).add(velocidadVuelo);
+  const pos = linea.geometry.attributes.position;
+  const SEG = linea.userData.segmentos;
+  const DURACION = 0.5; // s de trayectoria insinuada (~26 m)
+  const paso = DURACION / SEG;
+  for (let i = 0; i <= SEG; i++) {
+    if (i > 0) {
+      _velGuia.y -= GRAVEDAD_BOLA * paso;
+      _puntoGuia.addScaledVector(_velGuia, paso);
+    }
+    // La línea cuelga del mando: pasar el punto de mundo a su espacio.
+    _localGuia.copy(_puntoGuia);
+    mando.worldToLocal(_localGuia);
+    pos.setXYZ(i, _localGuia.x, _localGuia.y, _localGuia.z);
+  }
+  pos.needsUpdate = true;
 }
 const mandos = [];
 for (let i = 0; i < 2; i++) {
@@ -424,20 +470,27 @@ for (let i = 0; i < 2; i++) {
   });
   mando.addEventListener('disconnected', () => { estadoMando.fuente = null; });
   mando.addEventListener('selectstart', () => {
-    if (vueltaTerminada) { elegirEnPantallaFinal(mando); return; }
-    if (volando) dispararDesde(mando, estadoMando.color);
+    // Solo para elegir en la pantalla final. El disparo lo hace
+    // actualizarMandos() leyendo el gatillo: si también disparara
+    // aquí, saldrían dos bolas seguidas (selectstart + frame).
+    if (vueltaTerminada) elegirEnPantallaFinal(mando);
   });
   rig.add(mando);
   mandos.push(estadoMando);
 }
 function actualizarMandos(dt) {
   mandos.forEach((estadoMando) => {
-    estadoMando.enfriamiento -= dt;
+    estadoMando.enfriamiento = Math.max(0, estadoMando.enfriamiento - dt);
+    actualizarGuia(estadoMando);
     const gamepad = estadoMando.fuente && estadoMando.fuente.gamepad;
-    if (volando && gamepad && gamepad.buttons[0] && gamepad.buttons[0].pressed
+    const gatillo = !!(gamepad && gamepad.buttons[0] && gamepad.buttons[0].pressed);
+    // Cadencia tranquila por mano: el primer toque dispara al instante
+    // y mantener el gatillo repite cada CADENCIA_DISPARO, sin rebotes
+    // ni dobles bolas aunque se suelte y se vuelva a apretar rápido.
+    if (volando && !vueltaTerminada && gatillo
         && estadoMando.enfriamiento <= 0) {
       dispararDesde(estadoMando.mando, estadoMando.color);
-      estadoMando.enfriamiento = 0.24; // ráfaga suave manteniendo
+      estadoMando.enfriamiento = CADENCIA_DISPARO;
     }
   });
 }
@@ -495,6 +548,7 @@ btnVr.addEventListener('click', async () => {
 // --- Fallback escritorio: arrastrar para mirar ---
 let mirando = false, ultimoX = 0, ultimoY = 0, yaw = 0, pitch = 0;
 let clicT = 0, clicX = 0, clicY = 0;
+const ultimoDisparoEscritorio = { izquierda: 0, derecha: 0 };
 btnEscritorio.addEventListener('click', empezarVuelo);
 renderer.domElement.addEventListener('pointerdown', (ev) => {
   mirando = true; ultimoX = ev.clientX; ultimoY = ev.clientY;
@@ -521,8 +575,15 @@ window.addEventListener('pointerup', (ev) => {
   } else if (volando && !renderer.xr.isPresenting
       && performance.now() - clicT < 260
       && Math.hypot(ev.clientX - clicX, ev.clientY - clicY) < 7) {
-    dispararDesde(camara,
-      ev.clientX < window.innerWidth / 2 ? COLOR_IZQUIERDA : COLOR_DERECHA);
+    const esIzquierda = ev.clientX < window.innerWidth / 2;
+    const ahora = performance.now();
+    const ultimo = esIzquierda ? ultimoDisparoEscritorio.izquierda
+      : ultimoDisparoEscritorio.derecha;
+    if (ahora - ultimo >= CADENCIA_DISPARO * 1000) {
+      if (esIzquierda) ultimoDisparoEscritorio.izquierda = ahora;
+      else ultimoDisparoEscritorio.derecha = ahora;
+      dispararDesde(camara, esIzquierda ? COLOR_IZQUIERDA : COLOR_DERECHA);
+    }
   }
 });
 window.addEventListener('pointermove', (ev) => {

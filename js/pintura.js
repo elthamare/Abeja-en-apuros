@@ -13,6 +13,10 @@ const MAX_BOLAS = 48;
 const MAX_MANCHAS = 90;
 const MAX_GOTAS = 420; // partículas de salpicadura
 const VIDA_MANCHA = 20; // s antes de desvanecerse del todo
+// Constantes balísticas compartidas con la guía de apuntado de main.js,
+// para que la curva dibujada sea la que seguirá la bola de verdad.
+export const VELOCIDAD_BOLA = 52; // m/s al salir de la mano
+export const GRAVEDAD_BOLA = 7.5; // caída suave (no es gravedad real)
 
 function texturaMancha() {
   const c = document.createElement('canvas');
@@ -155,7 +159,7 @@ export function crearPintura(prado, alImpactar, comprobarDiana) {
     bola.mesh.material.emissive.copy(color);
     bola.mesh.children[0].material.color.copy(color);
     // Velocidad de la bola + la del vuelo (no se queda atrás).
-    bola.velocidad.copy(direccion).multiplyScalar(52).add(velocidadBase || _dir.set(0, 0, 0));
+    bola.velocidad.copy(direccion).multiplyScalar(VELOCIDAD_BOLA).add(velocidadBase || _dir.set(0, 0, 0));
     bola.mesh.lookAt(_dir.copy(origen).add(direccion));
   }
 
@@ -165,7 +169,7 @@ export function crearPintura(prado, alImpactar, comprobarDiana) {
     bolas.forEach((bola) => {
       if (!bola.activa) return;
       bola.vida += dt;
-      bola.velocidad.y -= 7.5 * dt;
+      bola.velocidad.y -= GRAVEDAD_BOLA * dt;
       bola.mesh.position.addScaledVector(bola.velocidad, dt);
       const p = bola.mesh.position;
       let impacto = null;

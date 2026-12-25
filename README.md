@@ -49,9 +49,11 @@ versión la deja completa y viva:
 - Mirada libre sentado; abeja siempre visible bajo ti como referencia.
 - Anti-mareo: banking físico anticipado y viñeta suave en el looping.
 - **Disparo de pintura con ambos mandos** (`js/pintura.js`): rosa con
-  la mano izquierda y cian con la derecha, gatillo para disparar
-  (mantener = ráfaga suave), línea de apuntado fina y tenue que se
-  desvanece, bolas con gravedad suave que **manchan** suelo, edificios,
+  la mano izquierda y cian con la derecha, gatillo para disparar con
+  cadencia tranquila (una bola cada 0,62 s por mano, mantener repite
+  a ese ritmo, sin dobles bolas), guía fina y tenue sin punto final
+  que insinúa la curva balística de la bola (inercia del vuelo y
+  caída suave) y se desvanece, bolas con gravedad suave que **manchan** suelo, edificios,
   árboles e insectos amigables (sin dañarlos; la mancha se va en ~14 s
   en ellos y ~20 s en superficies), salpicadura de gotas, sonido de
   disparo/chapoteo. Sin temblor de cámara al disparar (mareaba).
@@ -64,9 +66,10 @@ versión la deja completa y viva:
   manchas de progreso en las de varios golpes.
   **Fórmula final**: `total = base + round(base × 0,5 × aciertos/disparos)`,
   donde base es puntos de dianas menos penalizaciones: la precisión
-  aporta hasta un 50 % extra. Al completar la vuelta, pantalla con
-  estadísticas por zona y globales (disparos, aciertos, precisión,
-  base, bonus y total) y botones Repetir / Continuar (próximamente),
+  aporta hasta un 50 % extra. Al completar la vuelta, pantalla final
+  clara con el total en grande, dianas y precisión, desglose por zona
+  en dos columnas y el cálculo explicado paso a paso en lenguaje
+  simple, con botones Repetir / Continuar (próximamente),
   seleccionables con el rayo del mando o clic en escritorio.
 - **Asiento adelantado**: el jugador va más adelante y alto sobre la
   abeja (abeja más baja y retrasada en el rig); las alas quedan abajo
