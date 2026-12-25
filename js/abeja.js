@@ -4,9 +4,83 @@ import * as THREE from 'three';
 // alas translúcidas que baten, patitas, antenas y aguijón.
 // Orientación: mira hacia -Z (dirección de vuelo), lomo hacia +Y.
 // El jugador va sentado sobre el lomo, así que la abeja queda bajo la cámara.
+
+// --- Pelaje por shell texturing con shader ---
+// Capas concéntricas de la misma geometría desplazadas por la normal;
+// en el fragmento, un hash procedural recorta hebras cada vez más ralas
+// según la capa, y queda el pelo visible de cerca. Barato en Quest:
+// pocas capas, sin texturas, iluminación difusa + rim cálido en el shader.
+// El viento (velocidad de vuelo) peina el pelo hacia atrás en el vertex.
+const uniformesPelo = {
+  uTiempo: { value: 0 },
+  uViento: { value: 0 }, // 0..1 según velocidad
+};
+function materialPelo(colorBase, colorPunta, capa, capas, largo) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: capa === 0,
+    uniforms: {
+      uTiempo: uniformesPelo.uTiempo,
+      uViento: uniformesPelo.uViento,
+      uCapa: { value: capa / capas },
+      uLargo: { value: largo },
+      uColorBase: { value: new THREE.Color(colorBase) },
+      uColorPunta: { value: new THREE.Color(colorPunta) },
+      uSolDir: { value: new THREE.Vector3(-0.55, 0.35, -0.8).normalize() },
+    },
+    vertexShader: `
+      uniform float uCapa; uniform float uLargo;
+      uniform float uTiempo; uniform float uViento;
+      varying vec3 vDir; varying vec3 vNormalW; varying float vCapa;
+      void main(){
+        vDir = normalize(position);
+        vCapa = uCapa;
+        vec3 p = position + normal * (uCapa * uLargo);
+        // Peinado por el viento: las puntas se doblan hacia atrás (+Z local)
+        // y tiemblan un poco; la raíz (capa 0) no se mueve.
+        float doblez = uCapa * uCapa;
+        p.z += doblez * (0.25 + uViento * 0.9) * uLargo;
+        p.x += sin(uTiempo * 9.0 + position.y * 22.0 + position.z * 17.0)
+               * 0.012 * doblez * (0.4 + uViento);
+        vec4 wp = modelMatrix * vec4(p, 1.0);
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: `
+      uniform vec3 uColorBase; uniform vec3 uColorPunta; uniform vec3 uSolDir;
+      varying vec3 vDir; varying vec3 vNormalW; varying float vCapa;
+      float hash(vec3 p){
+        p = fract(p * 0.3183099 + vec3(0.1, 0.17, 0.13));
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+      void main(){
+        // Hebras: celdas 3D sobre la dirección; cada celda tiene un umbral
+        // y la hebra sobrevive solo si la capa no lo supera -> se afina.
+        vec3 celda = floor(vDir * 46.0);
+        float h = hash(celda);
+        if (vCapa > 0.02 && h < vCapa * 0.92) discard;
+        float difusa = max(dot(normalize(vNormalW), uSolDir), 0.0);
+        vec3 col = mix(uColorBase, uColorPunta, vCapa);
+        col *= 0.45 + 0.75 * difusa;
+        // Rim dorado al contraluz: el pelo brilla contra el sol.
+        col += uColorPunta * pow(1.0 - abs(normalize(vNormalW).z), 3.0) * 0.18;
+        gl_FragColor = vec4(col, 1.0);
+      }`,
+  });
+}
+function anadirPelo(padre, geometria, colorBase, colorPunta, capas, largo) {
+  for (let i = 0; i < capas; i++) {
+    const capa = new THREE.Mesh(geometria,
+      materialPelo(colorBase, colorPunta, i, capas, largo));
+    capa.renderOrder = 2 + i;
+    padre.add(capa);
+  }
+}
+
 export function crearAbeja() {
   const abeja = new THREE.Group();
-  const amarillo = new THREE.MeshStandardMaterial({ color: 0xf7b733, roughness: 0.85 });
+  const amarillo = new THREE.MeshStandardMaterial({ color: 0xf7b733, roughness: 0.62, envMapIntensity: 0.55 });
   const negro = new THREE.MeshStandardMaterial({ color: 0x2b2118, roughness: 0.9 });
   const pelaje = new THREE.MeshStandardMaterial({ color: 0xffcf5c, roughness: 1 });
 
@@ -19,6 +93,15 @@ export function crearAbeja() {
     seg.scale.set(1, 0.92, 0.82);
     seg.position.z = 0.18 + i * 0.24;
     abdomen.add(seg);
+    const esAmarilla = i % 2 === 0;
+    const peloSeg = new THREE.Group();
+    peloSeg.scale.copy(seg.scale);
+    peloSeg.position.copy(seg.position);
+    anadirPelo(peloSeg, seg.geometry,
+      esAmarilla ? 0xc98a1e : 0x1c130c,
+      esAmarilla ? 0xffd76a : 0x4a3826,
+      esAmarilla ? 9 : 5, esAmarilla ? 0.055 : 0.03);
+    abdomen.add(peloSeg);
   });
   // Aguijón.
   const aguijon = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.3, 12), negro);
@@ -33,20 +116,19 @@ export function crearAbeja() {
   torax.scale.set(1, 0.95, 1.15);
   torax.position.set(0, 0.02, -0.25);
   abeja.add(torax);
-  // Pelaje extra: conos suaves apuntando atrás, efecto difuminado barato.
-  for (let i = 0; i < 26; i++) {
-    const pelo = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.22, 6), pelaje);
-    const a = (i / 26) * Math.PI * 2;
-    pelo.position.set(Math.cos(a) * 0.3, 0.02 + Math.sin(a) * 0.28, -0.12 + (i % 5) * 0.09);
-    pelo.rotation.set(Math.PI / 2.4, 0, -a + Math.PI / 2);
-    abeja.add(pelo);
-  }
+  // Pelaje denso dorado por shell texturing: es lo que se ve bajo el jugador.
+  const peloTorax = new THREE.Group();
+  peloTorax.scale.copy(torax.scale);
+  peloTorax.position.copy(torax.position);
+  anadirPelo(peloTorax, torax.geometry, 0xd99a26, 0xffe08a, 14, 0.085);
+  abeja.add(peloTorax);
 
   // Cabeza con ojos grandes y brillantes.
   const cabeza = new THREE.Group();
   const craneo = new THREE.Mesh(new THREE.SphereGeometry(0.3, 22, 18), amarillo);
   cabeza.add(craneo);
-  const ojoMat = new THREE.MeshStandardMaterial({ color: 0x1a1208, roughness: 0.15, metalness: 0.1 });
+  anadirPelo(cabeza, craneo.geometry, 0xd99a26, 0xffd76a, 8, 0.04);
+  const ojoMat = new THREE.MeshPhysicalMaterial({ color: 0x1a1208, roughness: 0.08, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.12, envMapIntensity: 1.4 });
   [-1, 1].forEach((lado) => {
     const ojo = new THREE.Mesh(new THREE.SphereGeometry(0.16, 18, 14), ojoMat);
     ojo.scale.set(0.75, 1.15, 0.9);
@@ -80,8 +162,9 @@ export function crearAbeja() {
 
   // Alas translúcidas: dos pares, pivotan en el tórax y baten rápido.
   const alaMat = new THREE.MeshPhysicalMaterial({
-    color: 0xcfe8ff, transparent: true, opacity: 0.38, roughness: 0.1,
-    metalness: 0, side: THREE.DoubleSide, depthWrite: false,
+    color: 0xd8ecff, transparent: true, opacity: 0.34, roughness: 0.06,
+    metalness: 0, iridescence: 0.65, iridescenceIOR: 1.3, envMapIntensity: 1.2,
+    side: THREE.DoubleSide, depthWrite: false,
   });
   const alas = [];
   [-1, 1].forEach((lado) => {
@@ -118,6 +201,8 @@ export function crearAbeja() {
   let t = 0;
   function animar(dt, velocidad) {
     t += dt;
+    uniformesPelo.uTiempo.value = t;
+    uniformesPelo.uViento.value = THREE.MathUtils.clamp(velocidad / 20, 0, 1);
     const frecuencia = 34 + velocidad * 1.6; // Hz visuales (aliasing agradable)
     alas.forEach(({ pivote, lado, par }) => {
       const fase = t * frecuencia * Math.PI * 2 + par * 0.7;

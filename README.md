@@ -52,3 +52,26 @@ porque los módulos JS necesitan servidor.
 
 Disparos con dos manos (un color por mano), avispas en el prado, indicadores
 de amenaza frontales, 3 impactos de vida, puntuación y punto de control.
+
+## Mejora gráfica V1 (ambiente y pelaje)
+
+- **Ambiente en el aire:** polen con deriva y brillo al contraluz (shader de
+  puntos), rayos de luz volumétricos falsos con polvo brillando dentro,
+  bancos de niebla baja derivando sobre el suelo además de la niebla de
+  distancia, y destellos de rocío que parpadean según el ángulo cámara-sol.
+- **Reflejos:** envMap procedural de atardecer (canvas equirectangular, sin
+  HDR externo) aplicado a materiales PBR: rocío con clearcoat, ojos con
+  clearcoat, alas iridiscentes, pétalos con brillo especular y gradiente
+  base→punta.
+- **Pelo de la abeja con shader:** pelaje por *shell texturing* (capas
+  concéntricas recortadas por hash procedural): tórax denso dorado, bandas
+  del abdomen y cabeza con pelo corto; el viento de vuelo lo peina hacia
+  atrás en el vertex shader según la velocidad.
+- **Realismo:** tonemapping ACES, cielo con nubes suaves teñidas, suelo con
+  textura procedural, hierba instanciada con viento en vertex shader y
+  variación de color, flores con variación por pétalo.
+- **Rendimiento Quest 3:** todo instancing/shaders baratos, sin sombras
+  dinámicas. Calidad adaptativa: si el framerate baja de ~55 fps se recortan
+  primero polen/polvo, luego rayos/bancos/destellos; se recupera solo si
+  vuelve a ir sobrado. Riesgos a vigilar en el visor: overdraw de los
+  planos aditivos de rayos/niebla y las capas de pelaje de cerca.

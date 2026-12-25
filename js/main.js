@@ -17,10 +17,41 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'hi
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.xr.enabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
 document.getElementById('app').appendChild(renderer.domElement);
 
 const escena = new THREE.Scene();
-escena.fog = new THREE.Fog(0xf2a56b, 55, 240); // niebla cálida de atardecer
+escena.fog = new THREE.Fog(0xf2a56b, 48, 230); // niebla cálida de atardecer
+
+// envMap procedural (gradiente atardecer equirectangular en canvas):
+// reflejos coherentes en rocío, ojos, alas y pétalos sin HDR externo.
+function crearEnvMap() {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 256;
+  const g = c.getContext('2d');
+  const grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, '#3d3a7a');
+  grad.addColorStop(0.42, '#c95f6e');
+  grad.addColorStop(0.55, '#ffb36b');
+  grad.addColorStop(0.62, '#7a8f4a');
+  grad.addColorStop(1, '#2e4a26');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 512, 256);
+  // Mancha del sol bajo.
+  const sol = g.createRadialGradient(150, 138, 2, 150, 138, 70);
+  sol.addColorStop(0, 'rgba(255,240,200,1)');
+  sol.addColorStop(0.25, 'rgba(255,190,110,0.85)');
+  sol.addColorStop(1, 'rgba(255,150,70,0)');
+  g.fillStyle = sol;
+  g.fillRect(0, 0, 512, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+escena.environment = crearEnvMap();
 
 const camara = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 600);
 
@@ -182,10 +213,24 @@ window.addEventListener('resize', () => {
 // --- Bucle principal ---
 const reloj = new THREE.Clock();
 let vinetaObjetivo = 0;
+// Calidad adaptativa: si el framerate cae, se recortan partículas primero.
+let nivelCalidad = 0, fpsSuave = 72, tiempoCalidad = 0;
+function ajustarCalidad(dt) {
+  if (dt <= 0) return;
+  fpsSuave += (1 / dt - fpsSuave) * 0.04;
+  tiempoCalidad += dt;
+  if (tiempoCalidad < 2.5) return;
+  tiempoCalidad = 0;
+  if (fpsSuave < 55 && nivelCalidad < 2) nivelCalidad++;
+  else if (fpsSuave > 68 && nivelCalidad > 0) nivelCalidad--;
+  else return;
+  prado.setCalidad(nivelCalidad);
+}
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(reloj.getDelta(), 0.05);
   tiempo += dt;
+  ajustarCalidad(dt);
   prado.animar(tiempo);
 
   if (volando) {
