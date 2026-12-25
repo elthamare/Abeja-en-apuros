@@ -16,17 +16,32 @@ versión la deja completa y viva:
   heno, junto al **cobertizo** y sobre el **estanque con puente**, y
   vuelves a casa. Cada hito es un checkpoint: zumbido, campanita y
   cartel con su nombre al pasar.
-- **Viento presente en toda la zona**, con dirección dominante al
-  noreste, oleadas que viajan por el prado y ráfagas suaves periódicas:
-  hierba (9.800 briznas), flores con tallo flexible (230), copas de los
-  34 árboles, juncos, campos de trigo/lavanda/girasoles, ropa tendida,
-  humo de chimeneas y del tractor inclinado, polen y hojas llevadas por
-  el aire. Todo en shaders instanciados con uniformes compartidos.
-- **Insectos amigables** durante el recorrido (`js/insectos.js`):
-  12 mariposas entre flores, 6 libélulas sobre el estanque y el charco,
-  3 abejas compañeras que vuelan un tramo contigo y se alejan,
-  26 mariquitas paseando, 8 saltamontes que saltan al pasar cerca y
-  240 luciérnagas al atardecer, con grillos muy bajitos de fondo.
+- **Viento visible en toda la zona**, con dirección dominante al
+  noreste: oleadas con franjas claras/oscuras recorren hierba, campos
+  y suelo como un trigal, con ráfagas periódicas. Balanceo amplio en
+  puntas de hierba (9.800 briznas), flores con cabeceo de cabeza sin
+  despegarse del tallo (230), copas de hojas de los 35 árboles, juncos,
+  campos de trigo/lavanda/girasoles, ropa tendida, humo inclinado,
+  polen y hojas llevadas por el aire. Todo en shaders instanciados con
+  uniformes compartidos y desplazamiento en unidades de mundo.
+- **Insectos amigables con vida propia** (`js/insectos.js`): nada de
+  escolta. 10 abejas con rutas cerradas entre territorios que se cruzan
+  contigo cerca de los hitos, 12 mariposas entre sus flores, 6
+  libélulas patrullando estanque y charco, 26 mariquitas paseando,
+  8 saltamontes que saltan al pasar cerca y 240 luciérnagas.
+- **Sonido de paseo** (`js/sonido.js`): zumbido corto al despegar
+  (~1,8 s) y breve en cada checkpoint (~1,1 s), sin brisa ni grillos
+  continuos. Música generativa WebAudio sin archivos —piano, cuerdas,
+  bajo, arpegio y contracanto, melodía pentatónica que no se repite de
+  forma obvia— con capas por hito: pleno cerca del molino, solo piano
+  sobre el estanque y ducking suave en el looping.
+- **Vuelta gráfica** en realismo estilizado tipo animación cuidada,
+  acorde a la abeja con pelaje: árboles con raíces, ramas bifurcadas y
+  copa de miles de tarjetas de hojas instanciadas (textura procedural,
+  alphaTest) en vez de esferas; flores con pétalos con forma, vetas y
+  centro texturizado; sombras falsas orientadas según el sol y
+  oclusión de contacto en bases; texturas con desgaste en madera,
+  tejas, piedra y pared, ventanas con reflejo y neumáticos con dibujo.
 - Escenografía cosida con senderos y vallas: dos casas, molino con
   sacos de grano, tractor con faros encendidos, cobertizo, estanque con
   puente de madera, nenúfares, lotos y ondas, campos, colinas lejanas
@@ -64,13 +79,17 @@ real, picos en todo el circuito incluido el cierre (antes → después):
 
 ### Rendimiento
 
-Instancing en todo lo repetido (32 InstancedMesh, ~19.600 instancias),
-sin sombras dinámicas y con calidad adaptativa que recorta primero
-partículas (polen, polvo, hojas, luciérnagas), luego rayos/niebla y
-campos. La escena tiene ~400 mallas dibujables en total, pero la niebla
-y el frustum culling dejan solo una parte en pantalla; el framerate real
-en Quest queda por validar en el visor, y el primer sospechoso si baja
-es el overdraw de planos aditivos (rayos, niebla, polen) mirando al sol.
+Instancing en todo lo repetido (37 InstancedMesh, ~28.700 instancias,
+incluidas ~5–6 mil tarjetas de hojas de copa), sin sombras dinámicas y
+con calidad adaptativa que recorta primero partículas (polen, polvo,
+hojas, luciérnagas), después densidad de hojas de copa, hierba, campos
+y juncos, y nunca la estructura. La brizna y el pétalo laminares
+sustituyen a cono y esfera con muchos menos triángulos, lo que compensa
+las tarjetas. El framerate real en Quest queda por validar en el
+visor; primeros sospechosos si baja: overdraw con alphaTest de tarjetas
+de hojas cerca de cámara en estéreo y planos aditivos (rayos, niebla,
+polen) mirando al sol. Si hay tirones, bajar tarjetas cercanas o el
+recorte de nivel 1 antes que tocar estructura.
 
 ## Cómo probarlo
 

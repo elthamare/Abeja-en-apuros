@@ -149,6 +149,7 @@ const hitosOrdenados = [...camino.hitos]
   .map((h) => ({ nombre: h.nombre, offset: ((h.u - camino.inicioU + 1) % 1) * camino.longitud }))
   .sort((a, b) => a.offset - b.offset);
 let indiceHito = 1; // el 0 es la casa de salida
+let hitoActual = hitosOrdenados[0].nombre;
 let distanciaHito = hitosOrdenados[indiceHito].offset;
 
 function empezarVuelo() {
@@ -156,8 +157,8 @@ function empezarVuelo() {
   volando = true;
   overlay.classList.add('oculto');
   sonido.asegurar();
-  sonido.ambiente();
-  sonido.zumbido(4, 12); // zumbido de despegue
+  sonido.iniciarMusica();
+  sonido.zumbido(1.8, 12); // zumbido corto de despegue
   cartel.mostrar('🐝 Abeja en apuros', 'Mira alrededor · disfruta del vuelo', 4.5);
   hud.textContent = '🐝 La casa del prado · mira alrededor';
   hud.classList.add('visible');
@@ -251,8 +252,9 @@ renderer.setAnimationLoop(() => {
       const hito = hitosOrdenados[indiceHito];
       const esVuelta = indiceHito === 0;
       if (esVuelta) vueltas++;
+      hitoActual = hito.nombre;
       sonido.campana();
-      sonido.zumbido(2.6, velocidad);
+      sonido.zumbido(1.1, velocidad); // checkpoint: breve, sin tapar la música
       cartel.mostrar(esVuelta ? '🏁 ¡Vuelta ' + vueltas + ' completada!' : '📍 ' + hito.nombre,
         esVuelta ? 'Sigue disfrutando del vuelo' : 'Checkpoint · sigue el viaje', 3.2);
       hud.textContent = '🐝 ' + hito.nombre + ' · vuelta ' + (vueltas + 1);
@@ -267,7 +269,9 @@ renderer.setAnimationLoop(() => {
     rig.quaternion.copy(pose.cuaternion);
     abeja.animar(dt, velocidad);
     // Viñeta según intensidad de la maniobra.
-    vinetaObjetivo = camino.intensidadEn(uNuevo) * 0.55;
+    const intensidad = camino.intensidadEn(uNuevo);
+    vinetaObjetivo = intensidad * 0.55;
+    sonido.actualizarMusica(hitoActual, intensidad);
     cartel.actualizar(dt);
   } else {
     // Antes de volar: la abeja espera junto a la casa del prado.

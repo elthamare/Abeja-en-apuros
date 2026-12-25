@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 
 // Insectos amigables de la zona base: ambiente vivo durante el recorrido,
-// sin enemigos. Mariposas entre flores, libélulas sobre el agua, abejas
-// compañeras que vuelan un tramo contigo, mariquitas, saltamontes que
-// saltan al pasar y luciérnagas al atardecer. Trayectorias senoidales
-// suaves, modelos procedurales simpáticos y coste bajo (pocos grupos,
-// instancing donde hay repetición).
+// sin enemigos. Mariposas con territorio entre flores, libélulas
+// patrullando el agua, abejas con rutas propias cerradas entre territorios
+// (flores, casas, molino, tractor, cobertizo, estanque, charco) que se
+// cruzan con la ruta del jugador cerca de los hitos sin seguirla ni
+// pegarse a él, mariquitas, saltamontes que saltan al pasar y luciérnagas
+// al atardecer. Trayectorias suaves, modelos procedurales simpáticos y
+// coste bajo (pocos grupos, instancing donde hay repetición).
 
 function aleatorioSemilla(semilla) {
   let s = semilla >>> 0;
@@ -28,8 +30,9 @@ function alaGeo(ancho, largo) {
   return geo;
 }
 
-// Abeja compañera simplificada (la protagonista lleva pelaje shader).
-function crearAbejaCompanera() {
+// Abeja de ruta simplificada (la protagonista lleva pelaje shader).
+// La cabeza mira hacia -Z; la orientación la marca la tangente de su ruta.
+function crearAbejaRuta() {
   const g = new THREE.Group();
   const amarillo = new THREE.MeshStandardMaterial({ color: 0xf7b733, roughness: 0.85 });
   const negro = new THREE.MeshStandardMaterial({ color: 0x2b2118, roughness: 0.9 });
@@ -59,6 +62,28 @@ function crearAbejaCompanera() {
     antena.rotation.set(-0.7, 0, x * 1.6);
     g.add(antena);
   });
+  // Aguijón discreto en la punta del abdomen.
+  const aguijon = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.42, 8), negro);
+  aguijon.position.set(0, 0, 1.42);
+  aguijon.rotation.x = Math.PI / 2;
+  g.add(aguijon);
+  // Patitas colgando y cestitas de polen naranjas en las traseras.
+  const matPolen = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b, roughness: 0.95,
+    emissive: 0xb45309, emissiveIntensity: 0.25,
+  });
+  [-1, 1].forEach((lado) => {
+    [-0.55, -0.15, 0.3].forEach((z, i) => {
+      const pata = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.72, 5), negro);
+      pata.position.set(lado * 0.42, -0.55, z);
+      pata.rotation.set((i - 1) * 0.45, 0, lado * 0.55);
+      g.add(pata);
+    });
+    const cestita = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), matPolen);
+    cestita.scale.set(0.75, 1.05, 1.15);
+    cestita.position.set(lado * 0.58, -0.52, 0.42);
+    g.add(cestita);
+  });
   const alas = [];
   [-1, 1].forEach((lado) => {
     const ala = new THREE.Mesh(alaGeo(0.85, 0.42), matAla);
@@ -75,7 +100,7 @@ function crearAbejaCompanera() {
 export function crearInsectos() {
   const grupo = new THREE.Group();
   const rand = aleatorioSemilla(777001);
-  const animables = []; // funciones (t, posJugador, quatJugador) => void
+  const animables = []; // funciones (t, posJugador) => void
 
   // --- Mariposas entre flores (cerca de los hitos y del prado) ---
   const centrosMariposa = [
@@ -84,6 +109,7 @@ export function crearInsectos() {
     [95, 140], [-40, 120], [190, 250], [-215, 300],
   ];
   const coloresMariposa = [0xff8c42, 0xc77dff, 0x57b6ff, 0xff6b9d, 0xffd23f, 0xffffff];
+  const mariposas = [];
   for (let i = 0; i < 12; i++) {
     const [cx, cz] = centrosMariposa[i % centrosMariposa.length];
     const mariposa = new THREE.Group();
@@ -106,9 +132,11 @@ export function crearInsectos() {
     });
     mariposa.scale.setScalar(1.5 + rand() * 0.9);
     grupo.add(mariposa);
+    mariposas.push(mariposa);
     const fase = rand() * 100, radio = 7 + rand() * 13, altura = 6 + rand() * 9;
     const vel = 0.14 + rand() * 0.12;
     animables.push((t) => {
+      if (!mariposa.visible) return;
       const a = t * vel + fase;
       const x = cx + Math.sin(a) * radio + Math.sin(a * 2.7) * 3;
       const z = cz + Math.cos(a * 0.83) * radio;
@@ -172,36 +200,78 @@ export function crearInsectos() {
     });
   }
 
-  // --- Abejas compañeras: vuelan un tramo contigo y se alejan ---
-  const companeras = [];
-  for (let i = 0; i < 3; i++) {
-    const abeja = crearAbejaCompanera();
-    abeja.scale.setScalar(1.25);
+  // --- Abejas con rutas propias cerradas entre territorios ---
+  // Cada abeja recorre un circuito cerrado (Catmull-Rom) que enlaza dos o
+  // tres territorios —flores, casas, molino, tractor, cobertizo, estanque,
+  // charco— pasando cerca de los hitos, así se cruza con la ruta del
+  // jugador sin seguirla ni pegarse a él jamás: su posición depende solo
+  // del tiempo y de su ruta. Puntos [x, altura, z].
+  const rutasAbeja = [
+    // Casa del prado <-> charco <-> flores del oeste
+    [[58, 15, 78], [18, 19, 8], [-14, 10, -42], [-62, 16, -18], [-48, 21, 62], [6, 17, 92]],
+    // Casa del prado -> flores del este -> casa de piedra (por el sur)
+    [[30, 18, 55], [95, 22, 140], [150, 18, 230], [128, 15, 302], [70, 20, 250], [18, 24, 150]],
+    // Casa de piedra <-> molino
+    [[180, 20, 350], [105, 24, 385], [30, 18, 355], [-38, 22, 382], [-95, 17, 330], [-20, 26, 300], [95, 21, 305]],
+    // Molino <-> tractor
+    [[-55, 20, 372], [-140, 24, 330], [-212, 18, 292], [-228, 22, 205], [-188, 16, 138], [-120, 23, 235], [-70, 18, 315]],
+    // Tractor <-> cobertizo
+    [[-198, 17, 150], [-205, 21, 45], [-168, 15, -70], [-150, 19, -150], [-95, 23, -105], [-120, 16, 20], [-165, 20, 95]],
+    // Cobertizo <-> estanque
+    [[-152, 18, -138], [-82, 14, -178], [-8, 11, -198], [72, 15, -178], [92, 20, -105], [18, 23, -92], [-78, 17, -82]],
+    // Estanque -> charco -> casa del prado
+    [[22, 12, -190], [-28, 15, -128], [-18, 10, -55], [28, 16, -18], [52, 13, 48], [-8, 19, 28], [-38, 14, -78]],
+    // Flores del este <-> flores del oeste (cruza el centro del prado)
+    [[145, 20, -55], [95, 24, 60], [40, 18, 150], [-40, 22, 125], [-118, 17, 55], [-70, 21, -55], [45, 19, -70]],
+    // Casa de piedra -> flores del este -> casa del prado
+    [[205, 19, 368], [190, 23, 250], [150, 17, 140], [95, 21, 55], [60, 16, 95], [120, 24, 205], [175, 20, 300]],
+    // Molino -> casa del prado por el centro (cruza varios tramos)
+    [[-45, 23, 385], [30, 19, 340], [10, 25, 220], [-40, 20, 120], [10, 17, 10], [40, 21, 60], [-30, 26, 180], [-90, 20, 350]],
+  ];
+  const abejas = rutasAbeja.map((puntos, i) => {
+    const abeja = crearAbejaRuta();
+    abeja.scale.setScalar(1.1 + rand() * 0.35);
     grupo.add(abeja);
-    companeras.push({ abeja, fase: i * 47, lado: i === 1 ? -1 : 1, nivel: i - 1 });
-  }
-  const _offset = new THREE.Vector3();
-  animables.push((t, posJugador, quatJugador) => {
-    if (!posJugador || !quatJugador) return;
-    companeras.forEach(({ abeja, fase, lado, nivel }) => {
-      // Envolvente lenta: aparece, acompaña ~25 s y se aleja.
-      const ciclo = ((t + fase) % 75) / 75;
-      const presencia = Math.sin(Math.min(1, Math.max(0, ciclo)) * Math.PI);
-      const cerca = presencia * presencia;
-      _offset.set(
-        lado * (16 - cerca * 9) + Math.sin(t * 0.9 + fase) * 1.6,
-        nivel * 2.2 + Math.sin(t * 2.1 + fase) * 0.9 - (1 - cerca) * 4,
-        -14 + cerca * 5 + Math.cos(t * 0.7 + fase) * 2.2,
-      ).applyQuaternion(quatJugador);
-      abeja.position.copy(posJugador).add(_offset);
-      abeja.quaternion.copy(quatJugador);
-      abeja.rotateY(Math.sin(t * 1.4 + fase) * 0.22);
-      abeja.rotateZ(Math.sin(t * 1.8 + fase) * 0.18);
-      const batido = Math.sin(t * 42 + fase * 5) * 0.8;
-      abeja.userData.alas.forEach((ala, j) => {
+    const curva = new THREE.CatmullRomCurve3(
+      puntos.map(([x, y, z]) => new THREE.Vector3(x, y, z)),
+      true, 'centripetal', 0.5);
+    return {
+      abeja,
+      curva,
+      longitud: curva.getLength(),
+      // Velocidad propia constante sobre la ruta (unidades/s).
+      velocidad: 13 + rand() * 7,
+      fase: rand(), // punto de partida distinto en cada circuito
+      faseAlas: rand() * 100,
+      tangentePrevia: new THREE.Vector3(0, 0, -1),
+      balanceo: 0,
+    };
+  });
+  const _posAbeja = new THREE.Vector3(), _tangente = new THREE.Vector3(),
+    _cero = new THREE.Vector3(), _arriba = new THREE.Vector3(0, 1, 0),
+    _matriz = new THREE.Matrix4();
+  animables.push((t) => {
+    abejas.forEach((a) => {
+      if (!a.abeja.visible) return;
+      const u = (a.fase + (t * a.velocidad) / a.longitud) % 1;
+      a.curva.getPointAt(u, _posAbeja);
+      a.curva.getTangentAt(u, _tangente);
+      // Pequeño vaivén vertical de vuelo, sin salirse de su ruta.
+      _posAbeja.y += Math.sin(t * 3.1 + a.faseAlas) * 0.35;
+      a.abeja.position.copy(_posAbeja);
+      // Orientación según la tangente (la cabeza mira a -Z, de ahí el
+      // lookAt desde el origen hacia la tangente).
+      _matriz.lookAt(_cero, _tangente, _arriba);
+      a.abeja.quaternion.setFromRotationMatrix(_matriz);
+      // Inclinación suave en los giros, según cuánto cambia la tangente.
+      const giro = _tangente.x * a.tangentePrevia.z - _tangente.z * a.tangentePrevia.x;
+      a.balanceo += (Math.max(-0.45, Math.min(0.45, giro * 6)) - a.balanceo) * 0.06;
+      a.tangentePrevia.copy(_tangente);
+      a.abeja.rotateZ(a.balanceo + Math.sin(t * 1.9 + a.faseAlas) * 0.05);
+      const batido = Math.sin(t * 42 + a.faseAlas * 5) * 0.8;
+      a.abeja.userData.alas.forEach((ala, j) => {
         ala.rotation.z = (j === 0 ? -1 : 1) * (0.35 + batido);
       });
-      abeja.visible = presencia > 0.04;
     });
   });
 
@@ -242,7 +312,8 @@ export function crearInsectos() {
     });
   }
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(),
-    _e = new THREE.Euler(), _v = new THREE.Vector3(), _esc = new THREE.Vector3(1, 0.72, 1.15);
+    _e = new THREE.Euler(), _v = new THREE.Vector3(), _esc = new THREE.Vector3(1, 0.72, 1.15),
+    _escCabeza = new THREE.Vector3(1, 0.8, 1);
   animables.push((t) => {
     hogaresMariquita.forEach((h, i) => {
       const a = t * 0.16 + h.fase;
@@ -253,7 +324,7 @@ export function crearInsectos() {
       _m.compose(_v.set(x, h.y, z), _q, _esc);
       cuerposMariquita.setMatrixAt(i, _m);
       _v.x += Math.sin(rumbo) * 0.62; _v.z += Math.cos(rumbo) * 0.62; _v.y -= 0.08;
-      _m.compose(_v, _q, new THREE.Vector3(1, 0.8, 1));
+      _m.compose(_v, _q, _escCabeza);
       cabezasMariquita.setMatrixAt(i, _m);
     });
     cuerposMariquita.instanceMatrix.needsUpdate = true;
@@ -360,13 +431,23 @@ export function crearInsectos() {
   luciernagas.frustumCulled = false;
   grupo.add(luciernagas);
 
-  function animar(t, posJugador, quatJugador) {
+  // posJugador solo lo usan los saltamontes para saltar al pasar; ningún
+  // insecto sigue ni acompaña al jugador (el tercer argumento que main
+  // pudiera pasar, el quaternion, ya no se usa).
+  function animar(t, posJugador) {
     uniformesLuc.uTiempo.value = t;
-    animables.forEach((fn) => fn(t, posJugador, quatJugador));
+    animables.forEach((fn) => fn(t, posJugador));
   }
 
+  // nivel 0 = todo; 1 = recorte suave; 2 = recorte fuerte. Solo cambia
+  // visibilidad/rango de dibujo, sin crear ni destruir nada.
   function setCalidad(nivel) {
-    geoLuc.setDrawRange(0, nivel === 0 ? N_LUCIERNAGAS : nivel === 1 ? 120 : 40);
+    const n = nivel === 1 ? 1 : nivel >= 2 ? 2 : 0;
+    geoLuc.setDrawRange(0, [N_LUCIERNAGAS, 120, 40][n]);
+    const nAbejas = [abejas.length, 7, 4][n];
+    abejas.forEach((a, i) => { a.abeja.visible = i < nAbejas; });
+    const nMariposas = [mariposas.length, 9, 6][n];
+    mariposas.forEach((m, i) => { m.visible = i < nMariposas; });
   }
 
   return { grupo, animar, setCalidad };
