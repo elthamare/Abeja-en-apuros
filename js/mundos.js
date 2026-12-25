@@ -6,7 +6,7 @@ import { crearNieve } from './mundo-nieve.js';
 // tonel, hitos, zonas lentas), dianas por zona y ambiente. El mundo 1
 // (prado) usa los valores por defecto de camino.js/dianas.js; los
 // mundos 2 y 3 se definen aquí con las mismas guías: vuelo suave,
-// ~3 minutos, 24 dianas (6 zonas x 4: 3 de un golpe + 1 de tres,
+// ~3 minutos, 24 globos (6 zonas x 4: 3 de un golpe + 1 de tres,
 // 2 rosa + 2 cian por zona), algunas móviles.
 
 // --- Mundo 2: castillo al anochecer ---
@@ -22,8 +22,14 @@ function controlCastillo() {
     [122, 36, -140], [55, 37, -162], [-18, 37, -166], [-92, 36, -150],
     [-152, 35, -108], [-186, 34, -58], [-192, 35, 12], [-174, 37, 50],
     [-140, 38, 40], [-106, 38, 15], [-74, 38, 3], [-58, 38, 0], // ventana
-    [-30, 36, 0], [0, 35, -2], [30, 35, -8], [50, 36, -24],
-    [62, 38, -46], [71, 40, -68], // entrada a la torre (oeste)
+    [-30, 36, 0], [0, 35, -2], [28, 35, -8], [42, 36, -18],
+    // Salida por el centro del hueco este (58,38,-30), pasillo entre
+    // la esquina NE de la sala y la torre, y entrada alineada con el
+    // hueco oeste de la torre (puntos densos: el suavizado gaussiano
+    // cortaba la esquina y la ruta cortaba el muro fuera del hueco;
+    // auditado con raycast contra las mallas visuales).
+    [54, 37, -27], [62, 38, -36], [61, 39, -52], [59, 40, -68],
+    [71, 40, -68],
   ];
   // Espiral interior: centro (88,-68), r=17, de y40 a y92 en 1,5
   // vueltas (ángulo de pi a 4pi; sale por el este rumbo sur).
@@ -151,11 +157,18 @@ export const MUNDOS = [
   {
     id: 'prado',
     nombre: 'El prado al atardecer',
-    subtitulo: 'Dianas rosa izquierda · cian derecha',
+    subtitulo: 'Globos rosa izquierda · cian derecha',
     crearEscenario: crearPrado,
     camino: null, // valores por defecto de camino.js
     dianas: null, // valores por defecto de dianas.js
-    ambiente: { fondo: 0xf2a56b, niebla: 0xf2a56b, nieblaCerca: 60, nieblaLejos: 560, exposicion: 1.12 },
+    ambiente: { fondo: 0xf2a56b, niebla: 0xf2a56b, nieblaCerca: 60, nieblaLejos: 560, exposicion: 1.12,
+      solDireccion: [-0.55, 0.28, -0.79], solColor: 0xffc98a,
+      focosLuz: [
+        { pos: [24, 16, 34], color: 0xffb36b, radio: 70 },   // casa del prado
+        { pos: [10, 8, -205], color: 0xffe0b0, radio: 90 },  // reflejo estanque
+        { pos: [-45, 30, 385], color: 0xffd9a0, radio: 80 }, // molino
+      ],
+      destellos: { centro: [10, 14, -205], radio: 90, color: 0xffe9b8, n: 220 } },
   },
   {
     id: 'castillo',
@@ -181,7 +194,16 @@ export const MUNDOS = [
       ],
     },
     dianas: DIANAS_CASTILLO,
-    ambiente: { fondo: 0x232c52, niebla: 0x2c3763, nieblaCerca: 55, nieblaLejos: 540, exposicion: 1.06 },
+    ambiente: { fondo: 0x232c52, niebla: 0x2c3763, nieblaCerca: 55, nieblaLejos: 540, exposicion: 1.06,
+      solDireccion: [-0.55, 0.42, -0.72], solColor: 0xaec6ff, // la luna
+      focosLuz: [
+        { pos: [-58, 38, 0], color: 0xffc98a, radio: 95 },   // ventana oeste
+        { pos: [-42, 20, 34], color: 0xff8a3c, radio: 60 },  // chimenea sala
+        { pos: [0, 30, 0], color: 0xffb36b, radio: 75 },     // antorchas sala
+        { pos: [88, 66, -68], color: 0xffc98a, radio: 70 },  // torre
+        { pos: [0, 4, 150], color: 0xaec6ff, radio: 110 },   // reflejo foso
+      ],
+      destellos: { centro: [0, 34, 0], radio: 55, color: 0xffd9a0, n: 200 } },
   },
   {
     id: 'nieve',
@@ -206,6 +228,13 @@ export const MUNDOS = [
       ],
     },
     dianas: DIANAS_NIEVE,
-    ambiente: { fondo: 0xf4c6b4, niebla: 0xecc9c4, nieblaCerca: 70, nieblaLejos: 680, exposicion: 1.14 },
+    ambiente: { fondo: 0xf4c6b4, niebla: 0xecc9c4, nieblaCerca: 70, nieblaLejos: 680, exposicion: 1.14,
+      solDireccion: [0.72, 0.24, 0.65], solColor: 0xffd9b0, // amanecer este
+      focosLuz: [
+        { pos: [0, 47, -385], color: 0x7fd8ff, radio: 95 },   // cristales gruta
+        { pos: [-150, 58, -500], color: 0xffb36b, radio: 85 },// cabaña
+        { pos: [30, 42, -575], color: 0xffe0c0, radio: 110 }, // valle/lago helado
+      ],
+      destellos: { centro: [0, 48, -385], radio: 70, color: 0xbfeaff, n: 260 } },
   },
 ];

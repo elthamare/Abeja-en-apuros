@@ -1,16 +1,16 @@
 import * as THREE from 'three';
-import { RUTA } from './camino.js';
 import { alturaSuelo } from './terreno.js';
 import { COLOR_IZQUIERDA, COLOR_DERECHA } from './pintura.js';
 
-// Dianas de pintura: 6 zonas (una por hito, sin el looping) x 4 dianas.
-// Por zona: 3 de un golpe (100 pts) + 1 de varios (3 golpes, 50+50+150),
-// 2 rosa + 2 cian; la de varios alterna de color entre zonas.
-// Cada diana exige el color de una mano (rosa izquierda, cian derecha):
-// con el color equivocado rebota sin progreso. Están a 15-45 m del
-// recorrido y a 15-26 m de altura, orientadas hacia el punto de ruta
-// más cercano, colgando de árboles/aleros o sobre postes junto a los
-// hitos, para poder acertarlas sentado sin girar la cabeza en exceso.
+// Globos de pintura 360°: 6 zonas (una por hito) x 4 globos.
+// Por zona: 3 de un golpe (100 pts) + 1 de varios (3 golpes, 50+50+150,
+// más grande y con corona dorada), 2 rosa + 2 cian; el de varios
+// alterna de color entre zonas. Cada globo exige el color de una mano
+// (rosa izquierda, cian derecha): con el color equivocado rebota sin
+// progreso. Antes eran dianas planas y algunas quedaban mal orientadas;
+// el globo esférico con franjas del color se lee desde cualquier
+// ángulo. Flotan amarrados con una cuerda a su soporte (poste, rama,
+// alero, boya...) y se mecen y giran despacio con el viento.
 
 const COLOR_ROSA = COLOR_IZQUIERDA; // 0xff3d8a
 const COLOR_CIAN = COLOR_DERECHA; // 0x22c8e8
@@ -25,7 +25,7 @@ const PUNTOS_MULTIPLE = [50, 50, 150]; // por golpe: 250 en total
 //              (puente del estanque, boya sobre el agua...)
 //            { tipo: 'cuerda', ancla: [x,y,z] } -> cuerda desde el ancla
 //              (rama, alero, balcón del molino) a lo alto de la diana
-const ZONAS = [
+export const ZONAS_DEFECTO = [
   {
     zona: 'La casa del prado',
     dianas: [
@@ -82,29 +82,42 @@ const ZONAS = [
   },
 ];
 
-// Textura de la cara: anillos concéntricos del color exigido sobre
-// crema, centro claro con punto del color. Una por color, compartidas.
-function texturaDiana(color) {
+// Textura equirectangular del globo: franjas verticales del color
+// exigido alternadas con crema y banda ecuatorial del color, para que
+// el color se distinga desde lejos y desde cualquier ángulo (360°).
+// Los de varios golpes llevan franjas más anchas y lunares dorados.
+function texturaGlobo(color, multiple) {
   const c = document.createElement('canvas');
-  c.width = c.height = 256;
+  c.width = 512; c.height = 256;
   const g = c.getContext('2d');
   const css = '#' + color.getHexString();
-  const anillos = [
-    [126, css], [104, '#f7ecd2'], [82, css], [60, '#f7ecd2'],
-    [40, css], [24, '#fffaf0'],
-  ];
-  anillos.forEach(([r, tono]) => {
-    g.fillStyle = tono;
-    g.beginPath(); g.arc(128, 128, r, 0, 7); g.fill();
-  });
+  const franjas = multiple ? 8 : 12;
+  for (let i = 0; i < franjas; i++) {
+    g.fillStyle = i % 2 === 0 ? css : '#f7ecd2';
+    g.fillRect((i * 512) / franjas, 0, 512 / franjas + 1, 256);
+  }
+  // Sombreado suave hacia los polos (la esfera ya sombrea, esto da cuerpo).
+  const grad = g.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, 'rgba(40,16,40,0.34)');
+  grad.addColorStop(0.3, 'rgba(255,255,255,0.10)');
+  grad.addColorStop(0.55, 'rgba(255,255,255,0)');
+  grad.addColorStop(1, 'rgba(40,16,40,0.42)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 512, 256);
+  // Banda ecuatorial del color con filetes dorados.
   g.fillStyle = css;
-  g.beginPath(); g.arc(128, 128, 10, 0, 7); g.fill();
-  // Sombra suave bajo cada anillo para que se lea el relieve.
-  g.strokeStyle = 'rgba(60,30,10,0.18)';
-  g.lineWidth = 3;
-  [104, 82, 60, 40].forEach((r) => {
-    g.beginPath(); g.arc(128, 130, r, 0.15 * Math.PI, 0.85 * Math.PI); g.stroke();
-  });
+  g.fillRect(0, 112, 512, 32);
+  g.fillStyle = '#ffd23f';
+  g.fillRect(0, 108, 512, 4);
+  g.fillRect(0, 144, 512, 4);
+  if (multiple) {
+    g.fillStyle = 'rgba(255,210,63,0.95)';
+    for (let i = 0; i < 16; i++) {
+      g.beginPath();
+      g.arc(16 + i * 32, i % 2 ? 78 : 178, 7, 0, 7);
+      g.fill();
+    }
+  }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
@@ -150,32 +163,28 @@ function cilindroEntre(desde, hasta, radio, material) {
   return mesh;
 }
 
-// Punto de ruta más cercano (para orientar la cara hacia el vuelo).
-function puntoRutaCercano(x, z, ruta = RUTA) {
-  let mejor = ruta[0], mejorD = Infinity;
-  for (const p of ruta) {
-    const d = (p.x - x) ** 2 + (p.z - z) ** 2;
-    if (d < mejorD) { mejorD = d; mejor = p; }
-  }
-  return mejor;
-}
-
 // zonasDef/opciones para otros mundos: { ruta, alturaSuelo }.
-// Diana móvil: def.movil = { tipo:'vaiven', eje:[x,y,z], amplitud,
+// Globo móvil: def.movil = { tipo:'vaiven', eje:[x,y,z], amplitud,
 // periodo, fase } | { tipo:'trayecto', desde:[...], hasta:[...],
-// periodo, fase } (ida y vuelta suave). def.mira=[x,y,z] orienta la
-// cara a ese punto; def.soporte puede ser { tipo:'ninguno' }.
-export function crearDianas(zonasDef = ZONAS, opciones = {}) {
-  const ruta = opciones.ruta || RUTA;
+// periodo, fase } (ida y vuelta suave). def.soporte puede ser
+// { tipo:'ninguno' } (flota libre, p. ej. en el telesilla).
+export function crearDianas(zonasDef = ZONAS_DEFECTO, opciones = {}) {
   const altura = opciones.alturaSuelo || alturaSuelo;
   const grupo = new THREE.Group();
-  const texRosa = texturaDiana(COLOR_ROSA);
-  const texCian = texturaDiana(COLOR_CIAN);
+  const texGlobo = {
+    rosa: texturaGlobo(COLOR_ROSA, false),
+    rosaMultiple: texturaGlobo(COLOR_ROSA, true),
+    cian: texturaGlobo(COLOR_CIAN, false),
+    cianMultiple: texturaGlobo(COLOR_CIAN, true),
+  };
   const texSalpicadura = texturaSalpicadura();
   const matMadera = new THREE.MeshStandardMaterial({ color: 0x8a6238, roughness: 0.95 });
-  const matTrasera = new THREE.MeshStandardMaterial({ color: 0x6e4a26, roughness: 0.95 });
   const matCuerda = new THREE.MeshStandardMaterial({ color: 0xe8dcc0, roughness: 1 });
   const matBoya = new THREE.MeshStandardMaterial({ color: 0xd64545, roughness: 0.6 });
+  const matOro = new THREE.MeshStandardMaterial({
+    color: 0xffd23f, emissive: 0xcc8a00, emissiveIntensity: 0.45,
+    roughness: 0.3, metalness: 0.55,
+  });
 
   const dianas = [];
   const resumenZonas = zonasDef.map(({ zona, dianas: defs }) => ({
@@ -187,36 +196,36 @@ export function crearDianas(zonasDef = ZONAS, opciones = {}) {
       const esRosa = def.color === 'rosa';
       const color = esRosa ? COLOR_ROSA : COLOR_CIAN;
       const centro = new THREE.Vector3(...def.pos);
-      const radio = def.radio;
+      // Los de varios golpes, más grandes: se leen como "importantes".
+      const radio = def.radio * (def.multiple ? 1.22 : 1);
       // Radio de impacto generoso: acertar debe ser fácil de cerca.
-      const radioImpacto = THREE.MathUtils.clamp(radio + 0.65, 2.6, 3.4);
+      const radioImpacto = THREE.MathUtils.clamp(radio + 0.65, 2.6, 3.8);
+      const normalBase = new THREE.Vector3(0, 0, 1); // compatibilidad
+      const nudo = centro.clone(); nudo.y -= radio * 1.16;
 
-      // Orientación: cara (+Z local) hacia el punto de ruta más cercano.
-      const cerca = def.mira
-        ? { x: def.mira[0], z: def.mira[2] }
-        : puntoRutaCercano(centro.x, centro.z, ruta);
-      const normalBase = new THREE.Vector3(cerca.x - centro.x, 0, cerca.z - centro.z);
-      if (normalBase.lengthSq() < 0.01) normalBase.set(0, 0, 1);
-      normalBase.normalize();
-
-      // --- Soporte (fijo en el mundo; queda aunque la diana caiga) ---
+      // --- Amarre (fijo en el mundo; queda aunque el globo estalle) ---
       if (!def.soporte || def.soporte.tipo === 'ninguno') {
-        // Sin soporte: diana móvil o integrada en la escenografía.
+        // Flota libre: móvil o integrado en la escenografía.
       } else if (def.soporte.tipo === 'cuerda') {
         const ancla = new THREE.Vector3(...def.soporte.ancla);
-        const enganche = centro.clone(); enganche.y += radio * 0.92;
-        grupo.add(cilindroEntre(ancla, enganche, 0.07, matCuerda));
-        const gancho = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), matMadera);
+        // Si el ancla está por encima, cuelga de ella; si no, la cuerda
+        // lo amarra desde abajo como un globo de feria.
+        const enganche = ancla.y > centro.y
+          ? centro.clone().add(new THREE.Vector3(0, radio * 1.1, 0))
+          : nudo;
+        grupo.add(cilindroEntre(ancla, enganche, 0.05, matCuerda));
+        const gancho = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 8), matMadera);
         gancho.position.copy(enganche);
         grupo.add(gancho);
       } else {
         const base = def.soporte.base
           ? new THREE.Vector3(...def.soporte.base)
           : new THREE.Vector3(centro.x, altura(centro.x, centro.z) - 0.4, centro.z);
-        // El poste llega hasta detrás del centro: el balanceo (pequeño)
-        // nunca lo despega visualmente de la diana.
-        const hasta = centro.clone().addScaledVector(normalBase, -0.18);
-        grupo.add(cilindroEntre(base, hasta, 0.24, matMadera));
+        // Poste corto de amarre + cuerda hasta el nudo del globo.
+        const altoPoste = Math.min(3.2, Math.max(0.6, (nudo.y - base.y) * 0.22));
+        const cima = base.clone(); cima.y += altoPoste;
+        grupo.add(cilindroEntre(base, cima, 0.22, matMadera));
+        grupo.add(cilindroEntre(cima, nudo, 0.045, matCuerda));
         if (def.soporte.boya) {
           const boya = new THREE.Mesh(new THREE.SphereGeometry(1.15, 14, 10), matBoya);
           boya.scale.y = 0.62;
@@ -225,63 +234,78 @@ export function crearDianas(zonasDef = ZONAS, opciones = {}) {
         }
       }
 
-      // --- Diana: pivote orientado + grupo oscilante (balanceo/pop) ---
+      // --- Globo: pivote en el centro + oscilante (mecido/giro/pop) ---
       const pivote = new THREE.Group();
       pivote.position.copy(centro);
-      pivote.lookAt(centro.x + normalBase.x, centro.y, centro.z + normalBase.z);
       const oscilante = new THREE.Group();
       pivote.add(oscilante);
       grupo.add(pivote);
 
-      const tex = esRosa ? texRosa : texCian;
-      const cara = new THREE.Mesh(
-        new THREE.CircleGeometry(radio, 40),
+      const tex = texGlobo[def.color + (def.multiple ? 'Multiple' : '')];
+      const cuerpo = new THREE.Mesh(
+        new THREE.SphereGeometry(radio, 36, 26),
         new THREE.MeshStandardMaterial({
           map: tex, emissive: 0xffffff, emissiveMap: tex,
-          emissiveIntensity: 0.38, roughness: 0.6,
+          emissiveIntensity: 0.42, roughness: 0.32,
         }));
-      oscilante.add(cara);
-      const trasera = new THREE.Mesh(new THREE.CircleGeometry(radio * 0.99, 40), matTrasera);
-      trasera.position.z = -0.14;
-      trasera.rotation.y = Math.PI;
-      oscilante.add(trasera);
-      const aro = new THREE.Mesh(
-        new THREE.TorusGeometry(radio, 0.19, 12, 44),
+      cuerpo.scale.y = 1.14; // forma de globo, no esfera perfecta
+      oscilante.add(cuerpo);
+      // Nudo inferior del color exigido.
+      const nudoMesh = new THREE.Mesh(
+        new THREE.ConeGeometry(radio * 0.2, radio * 0.34, 12),
         new THREE.MeshStandardMaterial({
-          color, emissive: color, emissiveIntensity: 0.85, roughness: 0.35,
+          color, emissive: color, emissiveIntensity: 0.5, roughness: 0.5,
         }));
-      oscilante.add(aro);
-      const centroClaro = new THREE.Mesh(
-        new THREE.SphereGeometry(radio * 0.13, 14, 10),
-        new THREE.MeshStandardMaterial({
-          color: 0xfffaf0, emissive: 0xfff2d8, emissiveIntensity: 0.55, roughness: 0.4,
-        }));
-      centroClaro.position.z = 0.1;
-      centroClaro.scale.z = 0.55;
-      oscilante.add(centroClaro);
+      nudoMesh.position.y = -radio * 1.2;
+      nudoMesh.rotation.x = Math.PI;
+      oscilante.add(nudoMesh);
+      // Corona dorada en los de varios golpes + anillo ecuatorial.
+      if (def.multiple) {
+        const corona = new THREE.Mesh(
+          new THREE.TorusGeometry(radio * 0.52, radio * 0.1, 10, 28), matOro);
+        corona.position.y = radio * 0.98;
+        corona.rotation.x = Math.PI / 2;
+        oscilante.add(corona);
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          const punta = new THREE.Mesh(
+            new THREE.ConeGeometry(radio * 0.11, radio * 0.34, 8), matOro);
+          punta.position.set(Math.cos(a) * radio * 0.52, radio * 1.16,
+            Math.sin(a) * radio * 0.52);
+          oscilante.add(punta);
+        }
+        const anillo = new THREE.Mesh(
+          new THREE.TorusGeometry(radio * 1.01, radio * 0.045, 8, 40), matOro);
+        anillo.rotation.x = Math.PI / 2;
+        oscilante.add(anillo);
+      }
 
-      // Destello de impacto (blanco si acierta, rojo si el color falla).
+      // Destello de impacto (blanco si acierta, rojo si el color falla):
+      // esfera apenas mayor que el globo, visible desde cualquier lado.
       const destello = new THREE.Mesh(
-        new THREE.CircleGeometry(radio * 1.02, 40),
+        new THREE.SphereGeometry(radio * 1.07, 24, 18),
         new THREE.MeshBasicMaterial({
           color: 0xffffff, transparent: true, opacity: 0, depthWrite: false,
         }));
-      destello.position.z = 0.22;
+      destello.scale.y = 1.14;
       destello.renderOrder = 6;
       oscilante.add(destello);
 
-      // Manchas acumuladas de los golpes parciales (hasta 3).
+      // Manchas acumuladas de los golpes parciales sobre la superficie,
+      // repartidas en direcciones distintas para verse desde varios lados.
       const manchas = [];
-      const desplazamientos = [[-0.34, 0.26], [0.38, -0.12], [0.04, 0.44]];
+      const direcciones = [[0.7, 0.45, 0.55], [-0.75, 0.2, 0.62], [0.1, 0.75, -0.65]];
       for (let i = 0; i < 3; i++) {
+        const dir = new THREE.Vector3(...direcciones[i]).normalize();
         const mancha = new THREE.Mesh(
-          new THREE.CircleGeometry(radio * 0.42, 20),
+          new THREE.CircleGeometry(radio * 0.44, 20),
           new THREE.MeshStandardMaterial({
             map: texSalpicadura, color, emissive: color, emissiveIntensity: 0.3,
             transparent: true, opacity: 0.92, roughness: 0.35, depthWrite: false,
           }));
-        mancha.position.set(
-          desplazamientos[i][0] * radio, desplazamientos[i][1] * radio, 0.16 + i * 0.02);
+        mancha.position.copy(dir).multiplyScalar(radio * 1.01);
+        mancha.position.y *= 1.14;
+        mancha.lookAt(mancha.position.clone().add(dir));
         mancha.rotation.z = i * 2.1 + indiceDiana;
         mancha.renderOrder = 5;
         mancha.visible = false;
@@ -289,17 +313,19 @@ export function crearDianas(zonasDef = ZONAS, opciones = {}) {
         manchas.push(mancha);
       }
 
-      // Pips de progreso en las de varios: 3 esferas sobre el aro que
-      // se encienden con cada golpe acertado.
+      // Pips de progreso en los de varios: 3 esferas en anillo sobre el
+      // globo (visibles 360°) que se encienden con cada golpe acertado.
       const pips = [];
       if (def.multiple) {
         for (let i = 0; i < 3; i++) {
+          const a = (i / 3) * Math.PI * 2;
           const pip = new THREE.Mesh(
-            new THREE.SphereGeometry(0.34, 14, 10),
+            new THREE.SphereGeometry(0.36, 14, 10),
             new THREE.MeshStandardMaterial({
               color: 0x4a4038, emissive: color, emissiveIntensity: 0.06, roughness: 0.4,
             }));
-          pip.position.set((i - 1) * radio * 0.52, radio + 0.62, 0.15);
+          pip.position.set(Math.cos(a) * radio * 0.78, radio * 0.82,
+            Math.sin(a) * radio * 0.78);
           oscilante.add(pip);
           pips.push(pip);
         }
@@ -322,6 +348,61 @@ export function crearDianas(zonasDef = ZONAS, opciones = {}) {
       });
     });
   });
+
+  // --- Confeti de pintura al estallar: pool de puntos con velocidad ---
+  const MAX_CONFETI = 360;
+  const posConfeti = new Float32Array(MAX_CONFETI * 3);
+  const colConfeti = new Float32Array(MAX_CONFETI * 3);
+  const velConfeti = new Float32Array(MAX_CONFETI * 3);
+  const vidaConfeti = new Float32Array(MAX_CONFETI);
+  const geoConfeti = new THREE.BufferGeometry();
+  geoConfeti.setAttribute('position', new THREE.BufferAttribute(posConfeti, 3));
+  geoConfeti.setAttribute('color', new THREE.BufferAttribute(colConfeti, 3));
+  const confeti = new THREE.Points(geoConfeti, new THREE.PointsMaterial({
+    size: 0.55, vertexColors: true, transparent: true, opacity: 0.95,
+    depthWrite: false,
+  }));
+  confeti.frustumCulled = false;
+  confeti.renderOrder = 9;
+  grupo.add(confeti);
+  let indiceConfeti = 0;
+  const _colConfeti = new THREE.Color();
+  function estallarConfeti(posicion, color, cantidad) {
+    for (let n = 0; n < cantidad; n++) {
+      const i = indiceConfeti;
+      indiceConfeti = (indiceConfeti + 1) % MAX_CONFETI;
+      posConfeti.set([posicion.x, posicion.y, posicion.z], i * 3);
+      const a = Math.random() * Math.PI * 2;
+      const elev = Math.random() * 2 - 0.6;
+      const vel = 5 + Math.random() * 9;
+      velConfeti.set([
+        Math.cos(a) * vel, elev * vel * 0.8 + 3, Math.sin(a) * vel,
+      ], i * 3);
+      _colConfeti.copy(color).offsetHSL((Math.random() - 0.5) * 0.06, 0,
+        (Math.random() - 0.5) * 0.25);
+      if (Math.random() < 0.25) _colConfeti.setHex(0xffd23f);
+      colConfeti.set([_colConfeti.r, _colConfeti.g, _colConfeti.b], i * 3);
+      vidaConfeti[i] = 0.9 + Math.random() * 0.7;
+    }
+    geoConfeti.attributes.position.needsUpdate = true;
+    geoConfeti.attributes.color.needsUpdate = true;
+  }
+  function animarConfeti(dt) {
+    let activo = false;
+    for (let i = 0; i < MAX_CONFETI; i++) {
+      if (vidaConfeti[i] <= 0) continue;
+      activo = true;
+      vidaConfeti[i] -= dt;
+      velConfeti[i * 3 + 1] -= 9.5 * dt;
+      velConfeti[i * 3] *= 1 - dt * 0.7;
+      velConfeti[i * 3 + 2] *= 1 - dt * 0.7;
+      posConfeti[i * 3] += velConfeti[i * 3] * dt;
+      posConfeti[i * 3 + 1] += velConfeti[i * 3 + 1] * dt;
+      posConfeti[i * 3 + 2] += velConfeti[i * 3 + 2] * dt;
+      if (vidaConfeti[i] <= 0) posConfeti[i * 3 + 1] = -999;
+    }
+    if (activo) geoConfeti.attributes.position.needsUpdate = true;
+  }
 
   // --- Puntos flotantes: pool de sprites de texto (+100, +50...) ---
   const MAX_FLOTANTES = 12;
@@ -388,13 +469,11 @@ export function crearDianas(zonasDef = ZONAS, opciones = {}) {
     if (!elegida) return null;
     const d = elegida;
 
-    // Normal hacia el jugador: la de la cara (hacia la ruta) mezclada
-    // con la dirección centro->bola, para que la salpicadura salga
-    // hacia quien disparó aunque entre descentrada.
+    // Normal radial del globo en el punto de impacto: la salpicadura
+    // sale hacia quien disparó desde cualquier ángulo.
     _desplazamiento.copy(punto).sub(d.centro);
-    if (_desplazamiento.lengthSq() < 0.04) _desplazamiento.copy(d.normalBase);
-    const normal = d.normalBase.clone().multiplyScalar(0.7)
-      .addScaledVector(_desplazamiento.normalize(), 0.3).normalize();
+    if (_desplazamiento.lengthSq() < 0.04) _desplazamiento.set(0, 1, 0);
+    const normal = _desplazamiento.clone().normalize();
 
     // ¿Color correcto? Rosa tiene r>b; cian, b>r.
     const col = color && color.isColor ? color : new THREE.Color(color);
@@ -427,6 +506,10 @@ export function crearDianas(zonasDef = ZONAS, opciones = {}) {
         d.completada = true;
         d.popT = 0;
         resumenZonas[d.indiceZona].acertadas++;
+        // Estallido de globo: confeti de pintura del color exigido.
+        estallarConfeti(d.centro, d.color, d.tipo === 'multiple' ? 90 : 60);
+      } else {
+        estallarConfeti(punto, d.color, 18);
       }
     }
 
@@ -485,10 +568,13 @@ export function crearDianas(zonasDef = ZONAS, opciones = {}) {
         }
         d.pivote.position.copy(d.centro);
       }
-      // Balanceo suave con el viento, desfasado por diana.
-      d.pivote.position.y = d.centro.y + Math.sin(t * 0.8 + d.fase) * 0.22;
-      let giroZ = Math.sin(t * 0.9 + d.fase) * 0.045;
-      const giroX = Math.sin(t * 0.7 + d.fase * 1.3) * 0.03;
+      // Mecido de globo con el viento y giro lento sobre su eje: las
+      // franjas se leen desde cualquier lado y el giro da vida.
+      d.pivote.position.y = d.centro.y + Math.sin(t * 0.8 + d.fase) * 0.3;
+      d.pivote.position.x = d.centro.x + Math.sin(t * 0.55 + d.fase * 1.7) * 0.18;
+      let giroZ = Math.sin(t * 0.9 + d.fase) * 0.07;
+      const giroX = Math.sin(t * 0.7 + d.fase * 1.3) * 0.05;
+      d.oscilante.rotation.y = t * 0.22 + d.fase;
       let desplazamientoX = 0;
       if (d.sacudidaT > 0) {
         d.sacudidaT = Math.max(0, d.sacudidaT - paso / 0.45);
@@ -496,13 +582,15 @@ export function crearDianas(zonasDef = ZONAS, opciones = {}) {
         giroZ += Math.sin(t * 42 + d.fase) * d.sacudidaAmp * decae;
         desplazamientoX = Math.sin(t * 38 + d.fase) * d.sacudidaAmp * 2.2 * decae;
       }
-      d.oscilante.rotation.set(giroX, 0, giroZ);
+      d.oscilante.rotation.x = giroX;
+      d.oscilante.rotation.z = giroZ;
       d.oscilante.position.x = desplazamientoX;
       if (d.destelloT > 0) {
         d.destelloT = Math.max(0, d.destelloT - paso / 0.35);
         d.destello.material.opacity = d.destelloT * 0.75;
       }
     }
+    animarConfeti(paso);
     // Puntos flotantes: suben y se desvanecen.
     for (const f of flotantes) {
       if (f.vida <= 0) continue;
@@ -532,11 +620,21 @@ export function crearDianas(zonasDef = ZONAS, opciones = {}) {
     }
     resumenZonas.forEach((z) => { z.acertadas = 0; z.puntos = 0; });
     flotantes.forEach((f) => { f.vida = 0; f.sprite.visible = false; });
+    vidaConfeti.fill(0);
+    for (let i = 0; i < MAX_CONFETI; i++) posConfeti[i * 3 + 1] = -999;
+    geoConfeti.attributes.position.needsUpdate = true;
   }
 
   function resumen() {
     return resumenZonas.map((z) => ({ ...z }));
   }
 
-  return { grupo, animar, impacto, reiniciar, resumen, totalDianas: dianas.length };
+  return {
+    grupo, animar, impacto, reiniciar, resumen,
+    totalDianas: dianas.length, totalGlobos: dianas.length,
+  };
 }
+
+// Nombre nuevo del elemento (globos 360°); crearDianas se mantiene
+// como alias por compatibilidad con el resto de módulos.
+export const crearGlobos = crearDianas;

@@ -1734,6 +1734,23 @@ export function crearCastillo() {
       if (Math.abs(x) < 27 && z > 110) continue;          // camino del sur
       if (x < -145 && Math.abs(z) < 30) continue;         // aproximación oeste
       if (Math.abs(x) < 168 && Math.abs(z) < 143) continue; // dentro del foso
+      // Pasillo de vuelo: ningún árbol a menos de 22 m de la ruta
+      // exterior (antes uno caía justo sobre el tramo este y la abeja
+      // atravesaba su copa; auditado con raycast contra las mallas).
+      const SEG_RUTA = [
+        [0, 172, 112, 128], [112, 128, 188, -25], [188, -25, 122, -140],
+        [122, -140, -92, -150], [-92, -150, -192, 12], [-192, 12, -106, 15],
+        [142, -18, 144, 98], [144, 98, 88, 205], [88, 205, 18, 302],
+        [18, 302, -8, 240], [-8, 240, 0, 172],
+      ];
+      let enRuta = false;
+      for (const [ax, az, bx, bz] of SEG_RUTA) {
+        const dx = bx - ax, dz = bz - az;
+        const f = Math.max(0, Math.min(1,
+          ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+        if (Math.hypot(x - (ax + dx * f), z - (az + dz * f)) < 22) { enRuta = true; break; }
+      }
+      if (enRuta) continue;
       const alto = 23 + rand() * 17;
       const giro = rand() * Math.PI * 2;
       e.set((rand() - 0.5) * 0.05, giro, (rand() - 0.5) * 0.05); q.setFromEuler(e);
@@ -2693,5 +2710,6 @@ export function crearCastillo() {
     });
   }
 
-  return { grupo, animar, setCalidad, impactoPintura, alturaSuelo, normalSuelo };
+  // colisionables se expone para auditar la ruta contra los muros.
+  return { grupo, animar, setCalidad, impactoPintura, alturaSuelo, normalSuelo, colisionables };
 }

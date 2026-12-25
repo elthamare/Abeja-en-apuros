@@ -218,7 +218,8 @@ function catmullEscalar(valores, i, f) {
 
 // config opcional para otros mundos: { control, loop, tonel, hitos,
 // velocidadBase, velocidadMin, velocidadMax, zonasLentas: [{x,z,radio,
-// velocidad}] }. Sin config, el viaje del prado de siempre.
+// velocidad}], puntosInteres: [[x,z],...] (globos: lejos de ellos y en
+// recta, turbo) }. Sin config, el viaje del prado de siempre.
 export function crearCamino(config = {}) {
   const control = config.control || CONTROL;
   const loop = config.loop === undefined ? LOOP : config.loop;
@@ -228,6 +229,7 @@ export function crearCamino(config = {}) {
   const velMin = config.velocidadMin ?? 6.5;
   const velMax = config.velocidadMax ?? 14.5;
   const zonasLentas = config.zonasLentas || [];
+  const puntosInteres = config.puntosInteres || [];
   const loopX = loop ? loop.x : 1e9, loopY = loop ? loop.y : 0;
   const loopZ = loop ? loop.z : 1e9, loopR = loop ? loop.r : 0;
 
@@ -291,6 +293,39 @@ export function crearCamino(config = {}) {
         (velBase - z.velocidad) * (d / z.radio) ** 2);
     }
     velocidad[i] = THREE.MathUtils.clamp(v, velMin, velMax);
+  }
+  // --- Turbo en tramos rectos de espera ---
+  // Lejos de cualquier globo (>~60 m), con curvatura baja y fuera del
+  // looping/zonas lentas, la velocidad sube hasta x1,55 con entrada y
+  // salida gaussianas (sigma 26 m) y la aceleración longitudinal de
+  // siempre: se siente como un empujón suave, sin tirón, y se frena
+  // solo al acercarse a la siguiente zona de globos.
+  const turboBruto = new Float32Array(MUESTRAS);
+  if (puntosInteres.length) {
+    for (let i = 0; i < MUESTRAS; i++) {
+      let distMin = Infinity;
+      for (const [gx, gz] of puntosInteres) {
+        const d = Math.hypot(pos[i].x - gx, pos[i].z - gz);
+        if (d < distMin) distMin = d;
+      }
+      const lejos = THREE.MathUtils.smoothstep(distMin, 34, 72);
+      const recto = 1 - THREE.MathUtils.clamp(
+        (Math.abs(kappaLat[i]) - 0.0025) / 0.005, 0, 1);
+      const sinLoop = 1 - mascaraLoop[i];
+      let enLenta = 0;
+      for (const z of zonasLentas) {
+        if (Math.hypot(pos[i].x - z.x, pos[i].z - z.z) < z.radio) enLenta = 1;
+      }
+      const cercaTonel = tonelCfg &&
+        Math.hypot(pos[i].x - tonelCfg.x, pos[i].z - tonelCfg.z) < tonelCfg.largo * 0.75;
+      turboBruto[i] = lejos * recto * sinLoop * (1 - enLenta) * (cercaTonel ? 0 : 1);
+    }
+  }
+  const turbo = suavizarEscalar(turboBruto, 26 / ds);
+  for (let i = 0; i < MUESTRAS; i++) {
+    // El tonel no es tramo de espera: sin turbo mientras gira.
+    velocidad[i] = Math.min(
+      velocidad[i] * (1 + 0.6 * turbo[i]), velMax * 1.58);
   }
   velocidad = suavizarEscalar(velocidad, 7 / ds);
   // Aceleración longitudinal REAL: dv <= a·dt = a·ds/v, pasadas ida/vuelta.
@@ -431,6 +466,12 @@ export function crearCamino(config = {}) {
     return catmullEscalar(velocidad, i, f);
   }
 
+  // Factor turbo 0..1 en u (para estelas, viñeta y viento).
+  function turboEn(u) {
+    const { i, f } = indice(u);
+    return THREE.MathUtils.clamp(catmullEscalar(turbo, i, f), 0, 1);
+  }
+
   function intensidadEn(u) {
     const { i, f } = indice(u);
     return THREE.MathUtils.clamp(catmullEscalar(intensidad, i, f), 0, 1);
@@ -487,7 +528,7 @@ export function crearCamino(config = {}) {
     ruta.push({ x: pos[i].x, y: pos[i].y, z: pos[i].z });
   }
   return {
-    longitud, velocidadEn, poseEn, intensidadEn, hitos, inicioU, ruta,
+    longitud, velocidadEn, poseEn, intensidadEn, turboEn, hitos, inicioU, ruta,
     tonel: tonelCfg ? { u: iTonel / MUESTRAS, largo: tonelCfg.largo } : null,
   };
 }

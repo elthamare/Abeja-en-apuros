@@ -539,8 +539,29 @@ export function crearSonido() {
     fuente.start(t);
   }
 
-  // Acierto en diana: campanita alegre (más aguda y con arpegio si se
-  // completa la diana). Color equivocado: «plof» grave y corto, suave.
+  // Estallido de globo: «pop» seco de ruido + campanita alegre (más
+  // aguda y con arpegio si se completa). Color equivocado: «plof».
+  function globo(completa = false) {
+    if (!asegurar()) return;
+    const t = ctx.currentTime;
+    const dur = 0.12;
+    const buffer = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
+    const datos = buffer.getChannelData(0);
+    for (let i = 0; i < datos.length; i++) {
+      datos[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / datos.length, 2.4);
+    }
+    const fuente = ctx.createBufferSource();
+    fuente.buffer = buffer;
+    const filtro = ctx.createBiquadFilter();
+    filtro.type = 'highpass';
+    filtro.frequency.value = 900;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(completa ? 0.5 : 0.3, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    fuente.connect(filtro); filtro.connect(g); g.connect(master);
+    fuente.start(t);
+    diana(completa);
+  }
   function diana(completa = false) {
     if (!asegurar()) return;
     const t = ctx.currentTime;
@@ -601,5 +622,40 @@ export function crearSonido() {
     hitoActual = null; // fuerza recargar capas del próximo hito
   }
 
-  return { asegurar, zumbido, campana, iniciarMusica, actualizarMusica, setMundo, disparo, salpicadura, diana, colorEquivocado };
+  // Viento del turbo: ruido filtrado cuyo volumen sigue al factor
+  // turbo (0..1). Nodo perezoso creado la primera vez que se pide;
+  // en reposo queda a volumen 0 (no es un fondo continuo audible).
+  let vientoNodos = null;
+  function vientoTurbo(factor) {
+    if (!asegurar()) return;
+    const f = limitar(Number(factor) || 0, 0, 1);
+    if (!vientoNodos) {
+      const dur = 2;
+      const buffer = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
+      const datos = buffer.getChannelData(0);
+      let ultimo = 0;
+      for (let i = 0; i < datos.length; i++) {
+        // Ruido rosa aproximado: viento, no siseo blanco.
+        ultimo = ultimo * 0.94 + (Math.random() * 2 - 1) * 0.06;
+        datos[i] = ultimo * 3.2;
+      }
+      const fuente = ctx.createBufferSource();
+      fuente.buffer = buffer;
+      fuente.loop = true;
+      const filtro = ctx.createBiquadFilter();
+      filtro.type = 'bandpass';
+      filtro.frequency.value = 520;
+      filtro.Q.value = 0.55;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      fuente.connect(filtro); filtro.connect(g); g.connect(master);
+      fuente.start();
+      vientoNodos = { filtro, ganancia: g };
+    }
+    const t = ctx.currentTime;
+    vientoNodos.ganancia.gain.setTargetAtTime(f * 0.16, t, 0.35);
+    vientoNodos.filtro.frequency.setTargetAtTime(420 + f * 620, t, 0.35);
+  }
+
+  return { asegurar, zumbido, campana, iniciarMusica, actualizarMusica, setMundo, disparo, salpicadura, diana, globo, colorEquivocado, vientoTurbo };
 }

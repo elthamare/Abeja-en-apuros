@@ -1,11 +1,12 @@
 # Abeja en apuros 🐝
 
 Juego VR para Meta Quest 3: vuelo sobre raíles montado en una abeja, a escala
-de insecto. Tres mundos de ~3 minutos con dianas de pintura rosa/cian,
+de insecto. Tres mundos de ~3 minutos con globos de pintura rosa/cian,
 puntuación independiente por mundo y total acumulado al final:
 **1) el prado al atardecer, 2) el castillo al anochecer, 3) la nieve
 al amanecer**. En la portada se puede elegir mundo para probarlo
-directamente; al terminar cada uno, Repetir o Continuar al siguiente.
+directamente; al terminar cada uno, Repetir, Continuar al siguiente o Inicio
+para elegir otro escenario desde la propia pantalla final.
 
 ## Mundo 2: el castillo al anochecer (`js/mundo-castillo.js`)
 
@@ -16,10 +17,15 @@ y gato, **espiral interior de la torre** (1,5 vueltas, r=17, lenta),
 salida entre **gárgolas** que te miran, tonel bajando por el este y
 regreso. Cuervos en las almenas, búho en la torre, murciélagos en la
 sala, luna y estrellas, música nocturna grave con campana lejana al
-pasar hitos. Dianas en escudos, estandartes y gárgolas; móviles: el
+pasar hitos. Globos junto a escudos, estandartes y gárgolas; móviles: el
 estandarte oeste, el de la sala y la del cuervo mensajero.
-Auditoría: 2.055 m, 201 s, yaw máx. 19,5 °/s, pitch 39 °/s (looping),
-roll 33,1°, sin saltos.
+Auditoría: 2.059 m, 200 s con turbo, sin saltos. La ruta se auditó
+con raycast contra las 558 mallas visuales sólidas y contra los
+colisionables: **0 intersecciones** (antes la salida de la sala iba
+pegada al borde del hueco, la entrada a la torre cortaba el muro en
+diagonal fuera del hueco y un árbol caía sobre el tramo este; ahora
+la salida va por el centro del hueco, la entrada a la torre alineada
+con su hueco oeste y hay pasillo libre de árboles junto a la ruta).
 
 ## Mundo 3: la nieve al amanecer (`js/mundo-nieve.js`)
 
@@ -29,12 +35,12 @@ con cristales emisivos y estalactitas, **valle** con looping, regreso
 subiendo por la **montaña** entre pinos junto a la **cabaña** con humo.
 Zorro blanco que cruza la pista, búho nival, ciervos pastando,
 ardillas, copos cayendo, nieve azul/rosa con destellos y música
-luminosa de mañana. Dianas en señales, cristales y muñecos; móviles:
+luminosa de mañana. Globos en señales, cristales y muñecos; móviles:
 las dos del telesilla, la estalactita y la del muñeco del regreso.
-Auditoría: 2.272 m, 204 s, yaw máx. 24,8 °/s (giro del valle a baja
+Auditoría: 2.272 m, 198 s con turbo, yaw máx. 24,8 °/s (giro del valle a baja
 velocidad), pitch 39,7 °/s (looping), roll 29,7°, sin saltos.
 
-## Mundo 1: zona base con dianas de pintura y puntuación
+## Mundo 1: zona base con globos de pintura y puntuación
 
 La zona del prado es la base de todos los biomas siguientes, así que esta
 versión la deja completa y viva:
@@ -88,19 +94,26 @@ versión la deja completa y viva:
   en ellos y ~20 s en superficies), salpicadura de gotas, sonido de
   disparo/chapoteo. Sin temblor de cámara al disparar (mareaba).
   En escritorio, clic corto dispara (mitad izquierda rosa, derecha cian).
-- **Dianas y puntuación** (`js/dianas.js`): 24 dianas repartidas por
-  las 6 zonas (4 por zona: 3 de un golpe, 100 pts, y 1 de varios
-  golpes, 3 impactos, 50+50+150=250 pts; 2 rosa y 2 cian por zona).
-  Cada diana solo cuenta con su color; el color equivocado no suma,
-  resta 25 y suena distinto. Puntos flotantes al acertar, pips y
-  manchas de progreso en las de varios golpes.
+- **Globos 360° y puntuación** (`js/dianas.js`): 24 globos repartidos
+  por las 6 zonas (4 por zona: 3 de un golpe, 100 pts, y 1 de varios
+  golpes, 3 impactos, 50+50+150=250 pts, más grande y con corona
+  dorada; 2 rosa y 2 cian por zona). Sustituyen a las dianas planas,
+  que a veces quedaban mal orientadas: la esfera con franjas del color
+  exigido, banda ecuatorial y nudo se lee desde cualquier ángulo,
+  flota amarrada con una cuerda a su soporte, se mece y gira despacio.
+  Cada globo solo cuenta con su color; el color equivocado no suma,
+  resta 25 y suena distinto. Al estallar: confeti de pintura, sonido
+  de globo y puntos flotantes; pips en anillo y manchas de progreso
+  en los de varios golpes.
   **Fórmula final**: `total = base + round(base × 0,5 × aciertos/disparos)`,
-  donde base es puntos de dianas menos penalizaciones: la precisión
+  donde base es puntos de globos menos penalizaciones: la precisión
   aporta hasta un 50 % extra. Al completar la vuelta, pantalla final
-  clara con el total en grande, dianas y precisión, desglose por zona
+  clara con el total en grande, globos y precisión, desglose por zona
   en dos columnas y el cálculo explicado paso a paso en lenguaje
-  simple, con botones Repetir / Continuar (próximamente),
-  seleccionables con el rayo del mando o clic en escritorio.
+  simple, con letra más pequeña y layout con aire para que nada se
+  superponga, y botones Repetir / Inicio / Continuar seleccionables
+  con el rayo del mando o clic en escritorio. Inicio abre un selector
+  de escenario en VR para elegir otro mundo sin salir del visor.
 - **Asiento adelantado**: el jugador va más adelante y alto sobre la
   abeja (abeja más baja y retrasada en el rig); las alas quedan abajo
   y a los lados sin tapar el centro, con cabeza y antenas visibles
@@ -134,7 +147,19 @@ versión la deja completa y viva:
 - **Motion blur**: no viable como postproceso estéreo en Quest sin
   romper el framerate; se simula la sensación con viñeta en maniobras,
   estelas de velocidad junto a la cámara y estela en las bolas.
-- Sin enemigos: las dianas son el objetivo; la pintura también mancha el mundo.
+- **Turbo en tramos rectos de espera**: lejos de cualquier globo y con
+  curvatura baja, la velocidad sube hasta ×1,6 con entrada/salida
+  gaussianas y la aceleración longitudinal de siempre (auditada
+  ≤1,15 m/s²), frenando solo al acercarse a la siguiente zona.
+  Efectos: estelas más presentes, leve viñeta dinámica, viento que
+  sube de volumen y tono, y un punto de FOV en escritorio.
+- **Efectos de luz sin sobrecargar**: flare suave (halo + fantasmas)
+  al mirar hacia el sol o la luna, resplandores cálidos que crecen
+  al acercarte a antorchas, chimenea, ventana, cristales de la gruta
+  o reflejos en el agua, y destellos ambientales (rocío en el
+  estanque, polvo dorado en la sala, cristales en la gruta). Todo
+  sprites aditivos; la calidad adaptativa los recorta en nivel 2.
+- Sin enemigos: los globos son el objetivo; la pintura también mancha el mundo.
 
 ### Vuelo del viaje y auditoría de tirones
 

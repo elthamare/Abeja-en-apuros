@@ -4,7 +4,7 @@ import { crearCamino } from './camino.js';
 import { MUNDOS } from './mundos.js';
 import { crearSonido } from './sonido.js';
 import { crearPintura, COLOR_IZQUIERDA, COLOR_DERECHA, VELOCIDAD_BOLA, GRAVEDAD_BOLA } from './pintura.js';
-import { crearDianas } from './dianas.js';
+import { crearGlobos, ZONAS_DEFECTO } from './dianas.js';
 
 // Abeja en apuros V0: vuelo sobre raíles en WebXR (Quest 3) con fallback
 // de escritorio. Rig de vuelo -> cámara del visor dentro (mirada libre).
@@ -68,6 +68,135 @@ camara.position.set(0, 0.82, -0.32); // asiento adelantado y alto (escritorio; e
 
 const sonido = crearSonido();
 
+// --- Efectos de luz: flare al mirar al sol/luna + resplandores ---
+// Sprites aditivos suaves, sin postproceso: un halo central y dos
+// fantasmas en la cámara cuando miras hacia el sol (o la luna), y un
+// resplandor cálido en cada foco (antorchas, chimenea, cristales,
+// reflejos en agua) que crece al acercarte. Calidad adaptativa los
+// recorta en el nivel 2.
+function texturaBrilloSuave() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  grad.addColorStop(0, 'rgba(255,255,255,0.9)');
+  grad.addColorStop(0.25, 'rgba(255,255,255,0.35)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(c);
+}
+const texBrilloSuave = texturaBrilloSuave();
+const grupoFocos = new THREE.Group();
+escena.add(grupoFocos);
+let focosLuz = [];
+let destellos = null; // puntos brillantes ambientales del mundo
+let solDireccion = new THREE.Vector3(-0.55, 0.28, -0.79).normalize();
+function prepararEfectosLuz(ambiente) {
+  while (grupoFocos.children.length) grupoFocos.remove(grupoFocos.children[0]);
+  focosLuz = (ambiente.focosLuz || []).map((f) => {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: texBrilloSuave, color: f.color, transparent: true, opacity: 0,
+      depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    sprite.position.set(...f.pos);
+    sprite.renderOrder = 8;
+    grupoFocos.add(sprite);
+    return { sprite, radio: f.radio || 80, pos: new THREE.Vector3(...f.pos) };
+  });
+  // Destellos ambientales: motas que brillan y derivan en una zona
+  // (rocío sobre el estanque, polvo dorado en la sala, cristales en
+  // la gruta). Baratos: un solo Points por mundo.
+  if (destellos) { grupoFocos.remove(destellos.puntos); destellos = null; }
+  if (ambiente.destellos) {
+    const d = ambiente.destellos;
+    const pos = new Float32Array(d.n * 3);
+    for (let i = 0; i < d.n; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * d.radio * 2;
+      pos[i * 3 + 1] = (Math.random() - 0.5) * d.radio * 0.55;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * d.radio * 2;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const puntos = new THREE.Points(geo, new THREE.PointsMaterial({
+      color: d.color, size: 0.5, map: texBrilloSuave, transparent: true,
+      opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    puntos.position.set(...d.centro);
+    puntos.frustumCulled = false;
+    puntos.renderOrder = 8;
+    grupoFocos.add(puntos);
+    destellos = { puntos, centro: new THREE.Vector3(...d.centro), radio: d.radio };
+  }
+  if (ambiente.solDireccion) {
+    solDireccion = new THREE.Vector3(...ambiente.solDireccion).normalize();
+  }
+  flare.children.forEach((hijo) => {
+    hijo.material.color.setHex(ambiente.solColor || 0xffc98a);
+  });
+}
+// Flare en la cámara: halo + fantasmas alineados con el sol.
+const flare = new THREE.Group();
+[[0.55, 0.5], [0.22, 0.28], [0.34, 0.16]].forEach(([tam]) => {
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: texBrilloSuave, color: 0xffc98a, transparent: true, opacity: 0,
+    depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
+  }));
+  sprite.scale.set(tam, tam, 1);
+  sprite.renderOrder = 998;
+  flare.add(sprite);
+});
+flare.position.z = -0.55;
+camara.add(flare);
+const _frenteCamara = new THREE.Vector3(), _posCamara = new THREE.Vector3(),
+  _alSol = new THREE.Vector3(), _derechaCamara = new THREE.Vector3(),
+  _arribaCamara = new THREE.Vector3();
+function actualizarEfectosLuz() {
+  camara.getWorldPosition(_posCamara);
+  camara.getWorldDirection(_frenteCamara);
+  // Flare: intensidad según cuánto miras hacia el sol/luna; los
+  // fantasmas se desplazan en sentido contrario, como en una lente.
+  const haciaSol = _frenteCamara.dot(solDireccion);
+  const intensidadFlare = Math.pow(
+    THREE.MathUtils.clamp((haciaSol - 0.72) / 0.28, 0, 1), 1.6);
+  _derechaCamara.set(1, 0, 0).applyQuaternion(camara.getWorldQuaternion(_cuatLuz));
+  _arribaCamara.set(0, 1, 0).applyQuaternion(_cuatLuz);
+  _alSol.copy(solDireccion)
+    .addScaledVector(_frenteCamara, -haciaSol);
+  const dx = _alSol.dot(_derechaCamara), dy = _alSol.dot(_arribaCamara);
+  flare.children.forEach((sprite, i) => {
+    const factor = [1, -0.55, -1.15][i];
+    sprite.position.set(dx * factor * 1.4, dy * factor * 1.4, 0);
+    sprite.material.opacity = intensidadFlare * [0.5, 0.22, 0.13][i] *
+      (nivelCalidad >= 2 ? 0.4 : 1);
+  });
+  // Focos: resplandor que crece al acercarte y mirar hacia ellos.
+  for (const foco of focosLuz) {
+    const dist = _posCamara.distanceTo(foco.pos);
+    const cercania = THREE.MathUtils.clamp(1 - dist / foco.radio, 0, 1);
+    _alSol.copy(foco.pos).sub(_posCamara).normalize();
+    const mirando = THREE.MathUtils.clamp(
+      (_frenteCamara.dot(_alSol) - 0.1) / 0.9, 0, 1);
+    const fuerza = cercania * cercania * (0.35 + 0.65 * mirando);
+    const tam = 14 + fuerza * 34;
+    foco.sprite.scale.set(tam, tam, 1);
+    foco.sprite.material.opacity = fuerza * 0.34 *
+      (nivelCalidad >= 2 ? 0.35 : 1);
+  }
+  if (destellos) {
+    // Parpadeo suave y deriva lenta; se apagan lejos de su zona.
+    const dist = _posCamara.distanceTo(destellos.centro);
+    const cercania = THREE.MathUtils.clamp(
+      1 - dist / (destellos.radio * 2.4), 0, 1);
+    destellos.puntos.material.opacity =
+      cercania * (0.34 + 0.2 * Math.sin(tiempo * 2.3)) *
+      (nivelCalidad >= 2 ? 0.3 : 1);
+    destellos.puntos.rotation.y = tiempo * 0.008;
+  }
+}
+const _cuatLuz = new THREE.Quaternion();
+
+
 // --- Mundos intercambiables: prado -> castillo -> nieve ---
 // Cada mundo trae escenario, camino, dianas y ambiente; la puntuación
 // es independiente por mundo y al final del tercero se suma el total.
@@ -87,8 +216,13 @@ function cargarMundo(indice) {
   mundo = MUNDOS[indice];
   escenario = mundo.crearEscenario();
   escena.add(escenario.grupo);
-  camino = crearCamino(mundo.camino || {});
-  dianas = crearDianas(mundo.dianas || undefined, {
+  // Posiciones de los globos: el camino las usa para el turbo en los
+  // tramos rectos lejos de cualquier globo.
+  const zonasGlobos = mundo.dianas || ZONAS_DEFECTO;
+  const puntosInteres = zonasGlobos.flatMap((z) =>
+    z.dianas.map((d) => [d.pos[0], d.pos[2]]));
+  camino = crearCamino({ ...(mundo.camino || {}), puntosInteres });
+  dianas = crearGlobos(mundo.dianas || undefined, {
     ruta: camino.ruta,
     alturaSuelo: escenario.alturaSuelo,
   });
@@ -101,6 +235,7 @@ function cargarMundo(indice) {
   escena.fog = new THREE.Fog(amb.niebla, amb.nieblaCerca, amb.nieblaLejos);
   renderer.toneMappingExposure = amb.exposicion;
   sonido.setMundo(mundo.id);
+  prepararEfectosLuz(mundo.ambiente);
   hitosOrdenados = [...camino.hitos]
     .map((h) => ({ nombre: h.nombre, offset: ((h.u - camino.inicioU + 1) % 1) * camino.longitud }))
     .sort((a, b) => a.offset - b.offset);
@@ -225,15 +360,17 @@ const matEstelas = new THREE.PointsMaterial({
 const estelas = new THREE.Points(geoEstelas, matEstelas);
 estelas.frustumCulled = false;
 rig.add(estelas);
-function actualizarEstelas(dt, velocidad, intensidad) {
+function actualizarEstelas(dt, velocidad, intensidad, turbo = 0) {
   const avance = velocidad * dt * 1.6;
   for (let i = 0; i < N_ESTELAS; i++) {
     posEstelas[i * 3 + 2] += avance;
     if (posEstelas[i * 3 + 2] > 2) posEstelas[i * 3 + 2] -= 28;
   }
   geoEstelas.attributes.position.needsUpdate = true;
-  const objetivo = Math.max(0, (velocidad - 9) / 7) * 0.16 + intensidad * 0.14;
-  matEstelas.opacity += (Math.min(0.24, objetivo) - matEstelas.opacity) * Math.min(1, dt * 3);
+  const objetivo = Math.max(0, (velocidad - 9) / 7) * 0.16 +
+    intensidad * 0.14 + turbo * 0.3;
+  matEstelas.opacity += (Math.min(0.42, objetivo) - matEstelas.opacity) * Math.min(1, dt * 3);
+  matEstelas.size = 0.085 + turbo * 0.075;
 }
 
 // --- Estado del vuelo ---
@@ -243,8 +380,8 @@ let recorrido = 0; // metros volados desde la salida
 let vueltas = 0;
 let tiempo = 0;
 
-// --- Puntuación de dianas ---
-// Fórmula: puntos base de dianas (1 golpe 100; varios 50+50+150=250)
+// --- Puntuación de globos ---
+// Fórmula: puntos base de globos (1 golpe 100; varios 50+50+150=250)
 // menos 25 por acierto de color equivocado, más bonus de precisión
 // de hasta el 50 % del base según ratio aciertos/disparos:
 //   total = base + round(base * 0.5 * aciertos/disparos)
@@ -263,15 +400,15 @@ function alImpactarPintura(impacto) {
   if (impacto.resultado === 'color') {
     marcador.penalizaciones += 25;
     sonido.colorEquivocado();
-    hud.textContent = '🎯 Color equivocado: −25 · usa ' +
-      (impacto.diana.colorNombre || 'el color de la diana');
+    hud.textContent = '🎈 Color equivocado: −25 · usa ' +
+      (impacto.diana.colorNombre || 'el color del globo');
     return;
   }
   marcador.aciertos++;
   marcador.base += impacto.puntos || 0;
   sonido.salpicadura();
-  sonido.diana(impacto.resultado === 'completa');
-  hud.textContent = '🎯 +' + (impacto.puntos || 0) + ' · ' +
+  sonido.globo(impacto.resultado === 'completa');
+  hud.textContent = '🎈 +' + (impacto.puntos || 0) + ' · ' +
     marcador.aciertos + ' aciertos / ' + marcador.disparos + ' disparos';
 }
 function prepararVuelo(titulo) {
@@ -281,6 +418,7 @@ function prepararVuelo(titulo) {
   vueltaTerminada = false;
   tonelAnunciado = false;
   pantallaFinal.mesh.visible = false;
+  selectorMundos.mesh.visible = false;
   distancia = camino.inicioU * camino.longitud;
   recorrido = 0; vueltas = 0; indiceHito = 1;
   hitoActual = hitosOrdenados[0].nombre;
@@ -308,6 +446,32 @@ function continuarMundo() {
 }
 
 // --- Pantalla final de vuelta: estadísticas por zona y globales ---
+// Letra más pequeña y layout con aire (antes se superponía): título,
+// total, resumen, zonas en dos columnas, cálculo y acumulado, con tres
+// botones abajo: Repetir, Continuar e Inicio (selector de escenario).
+function crearBoton3D(texto, ancho = 1.34) {
+  const bc = document.createElement('canvas');
+  bc.width = 640; bc.height = 170;
+  const texturaBoton = new THREE.CanvasTexture(bc);
+  texturaBoton.colorSpace = THREE.SRGBColorSpace;
+  const b = new THREE.Mesh(new THREE.PlaneGeometry(ancho, ancho * 0.266),
+    new THREE.MeshBasicMaterial({ map: texturaBoton,
+      transparent: true, depthWrite: false }));
+  b.renderOrder = 51;
+  b.userData.setTexto = (nuevoTexto) => {
+    const g = bc.getContext('2d');
+    g.clearRect(0, 0, 640, 170);
+    g.fillStyle = '#ffd23f';
+    g.beginPath(); g.roundRect(8, 8, 624, 154, 77); g.fill();
+    g.fillStyle = '#2a1a05';
+    g.font = 'bold 58px Georgia, serif';
+    g.textAlign = 'center';
+    g.fillText(nuevoTexto, 320, 106);
+    texturaBoton.needsUpdate = true;
+  };
+  b.userData.setTexto(texto);
+  return b;
+}
 function crearPantallaFinal() {
   const c = document.createElement('canvas');
   c.width = 1600; c.height = 1125;
@@ -319,34 +483,13 @@ function crearPantallaFinal() {
   mesh.position.set(0, 0.72, -4.6);
   mesh.visible = false;
   mesh.renderOrder = 50;
-  // Botones 3D seleccionables con rayo de mando / clic en escritorio.
-  function boton(texto, x) {
-    const bc = document.createElement('canvas');
-    bc.width = 640; bc.height = 170;
-    const texturaBoton = new THREE.CanvasTexture(bc);
-    texturaBoton.colorSpace = THREE.SRGBColorSpace;
-    const b = new THREE.Mesh(new THREE.PlaneGeometry(1.62, 0.43),
-      new THREE.MeshBasicMaterial({ map: texturaBoton,
-        transparent: true, depthWrite: false }));
-    b.position.set(x, -1.18, 0.02);
-    b.renderOrder = 51;
-    mesh.add(b);
-    b.userData.setTexto = (nuevoTexto) => {
-      const g = bc.getContext('2d');
-      g.clearRect(0, 0, 640, 170);
-      g.fillStyle = '#ffd23f';
-      g.beginPath(); g.roundRect(8, 8, 624, 154, 77); g.fill();
-      g.fillStyle = '#2a1a05';
-      g.font = 'bold 62px Georgia, serif';
-      g.textAlign = 'center';
-      g.fillText(nuevoTexto, 320, 108);
-      texturaBoton.needsUpdate = true;
-    };
-    b.userData.setTexto(texto);
-    return b;
-  }
-  const btnRepetir = boton('↻ Repetir', -0.95);
-  const btnContinuar = boton('Continuar →', 0.95);
+  const btnRepetir = crearBoton3D('↻ Repetir');
+  btnRepetir.position.set(-1.46, -1.24, 0.02);
+  const btnInicio = crearBoton3D('⌂ Inicio');
+  btnInicio.position.set(0, -1.24, 0.02);
+  const btnContinuar = crearBoton3D('Continuar →');
+  btnContinuar.position.set(1.46, -1.24, 0.02);
+  mesh.add(btnRepetir, btnInicio, btnContinuar);
   function mostrar() {
     const g = c.getContext('2d');
     const { base, ratio, bonus, total, puntosDianas, penalizaciones } = puntosTotales();
@@ -359,64 +502,110 @@ function crearPantallaFinal() {
     g.strokeStyle = 'rgba(255,210,63,0.9)'; g.lineWidth = 7; g.stroke();
     g.textAlign = 'center';
     g.fillStyle = '#ffd23f';
-    g.font = 'bold 78px Georgia, serif';
-    g.fillText('🏁 ' + mundo.nombre, 800, 104);
-    // Total protagonista, lo primero que se lee.
+    g.font = 'bold 60px Georgia, serif';
+    g.fillText('🏁 ' + mundo.nombre, 800, 92);
     g.fillStyle = '#ffffff';
-    g.font = 'bold 168px Georgia, serif';
-    g.fillText(total + ' puntos', 800, 268);
+    g.font = 'bold 124px Georgia, serif';
+    g.fillText(total + ' puntos', 800, 224);
     g.fillStyle = '#ffe9a8';
-    g.font = 'bold 54px Georgia, serif';
-    g.fillText(acertadas + ' de ' + totalDianas + ' dianas · Precisión ' +
-      Math.round(ratio * 100) + ' %', 800, 344);
-    // Desglose por zona en dos columnas, letra grande y contraste alto.
-    g.font = '50px Georgia, serif';
+    g.font = 'bold 44px Georgia, serif';
+    g.fillText(acertadas + ' de ' + totalDianas + ' globos · Precisión ' +
+      Math.round(ratio * 100) + ' %', 800, 292);
+    // Desglose por zona en dos columnas, con aire entre líneas.
     zonas.forEach((z, i) => {
       const x = i % 2 === 0 ? 410 : 1190;
-      const y = 448 + Math.floor(i / 2) * 82;
+      const y = 372 + Math.floor(i / 2) * 104;
       g.fillStyle = '#f4ead5';
+      g.font = '40px Georgia, serif';
       g.fillText(z.zona.replace('La ', '').replace('El ', ''), x, y);
       g.fillStyle = z.acertadas === z.total ? '#8fe388' : '#ffd23f';
-      g.font = 'bold 54px Georgia, serif';
-      g.fillText(z.acertadas + '/' + z.total + ' · ' + z.puntos + ' pts', x, y + 58);
-      g.font = '50px Georgia, serif';
+      g.font = 'bold 44px Georgia, serif';
+      g.fillText(z.acertadas + '/' + z.total + ' · ' + z.puntos + ' pts', x, y + 50);
     });
     // Cómo se calcula, en lenguaje simple y paso a paso.
-    let y = 748;
+    let y = 716;
     g.fillStyle = '#e8dcc0';
-    g.font = '48px Georgia, serif';
-    g.fillText('Dianas: ' + puntosDianas + ' pts' +
+    g.font = '39px Georgia, serif';
+    g.fillText('Globos: ' + puntosDianas + ' pts' +
       (penalizaciones ? '  −  color equivocado: ' + penalizaciones + ' pts' : '') +
       '  =  ' + base + ' pts', 800, y);
-    y += 68;
+    y += 56;
     g.fillText('Bonus de precisión: +' + bonus + ' pts  (' +
       marcador.aciertos + ' aciertos de ' + marcador.disparos +
       ' disparos; acierta todo y suma un 50 % más)', 800, y);
-    y += 68;
+    y += 60;
     g.fillStyle = '#ffffff';
-    g.font = 'bold 56px Georgia, serif';
+    g.font = 'bold 46px Georgia, serif';
     g.fillText(base + ' + ' + bonus + ' = ' + total + ' puntos', 800, y);
-    // Total acumulado de los mundos completados (este incluido).
     const acumulado = resultados.reduce((n, v, i) =>
       n + (i === indiceMundo ? total : (v || 0)), 0) +
       (resultados[indiceMundo] === undefined ? total : 0);
     const esUltimo = indiceMundo >= MUNDOS.length - 1;
     g.fillStyle = '#ffe9a8';
-    g.font = 'bold 52px Georgia, serif';
+    g.font = 'bold 44px Georgia, serif';
     g.fillText(esUltimo
       ? '🏆 TOTAL DE LOS TRES MUNDOS: ' + acumulado + ' puntos'
-      : 'Acumulado hasta ahora: ' + acumulado + ' puntos', 800, 956);
+      : 'Acumulado hasta ahora: ' + acumulado + ' puntos', 800, 918);
     btnContinuar.userData.setTexto(esUltimo ? '↻ Al prado' : 'Continuar →');
-    g.font = '40px Georgia, serif';
+    g.font = '34px Georgia, serif';
     g.fillStyle = '#c9b995';
-    g.fillText('Apunta a un botón y pulsa el gatillo', 800, 1024);
+    g.fillText('Apunta a un botón y pulsa el gatillo', 800, 974);
     textura.needsUpdate = true;
     mesh.visible = true;
   }
-  return { mesh, mostrar, btnRepetir, btnContinuar };
+  return { mesh, mostrar, btnRepetir, btnContinuar, btnInicio };
+}
+// Selector de escenario en VR (botón Inicio de la pantalla final):
+// elegir un mundo lo carga y empieza su vuelo; el acumulado se reinicia.
+function crearSelectorMundos() {
+  const c = document.createElement('canvas');
+  c.width = 1600; c.height = 900;
+  const textura = new THREE.CanvasTexture(c);
+  textura.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(4.0, 2.25),
+    new THREE.MeshBasicMaterial({ map: textura, transparent: true, depthWrite: false }));
+  mesh.position.set(0, 0.72, -4.6);
+  mesh.visible = false;
+  mesh.renderOrder = 50;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(24,14,36,0.94)';
+  g.beginPath(); g.roundRect(12, 12, 1576, 876, 54); g.fill();
+  g.strokeStyle = 'rgba(255,210,63,0.9)'; g.lineWidth = 7; g.stroke();
+  g.textAlign = 'center';
+  g.fillStyle = '#ffd23f';
+  g.font = 'bold 72px Georgia, serif';
+  g.fillText('🐝 Elige escenario', 800, 150);
+  g.fillStyle = '#e8dcc0';
+  g.font = '42px Georgia, serif';
+  g.fillText('Apunta a un mundo y pulsa el gatillo', 800, 226);
+  textura.needsUpdate = true;
+  const botones = MUNDOS.map((m, i) => {
+    const iconos = ['🌼 El prado', '🏰 El castillo', '❄️ La nieve'];
+    const b = crearBoton3D(iconos[i] || m.nombre, 2.5);
+    b.position.set(0, 0.42 - i * 0.52, 0.02);
+    b.userData.mundo = i;
+    mesh.add(b);
+    return b;
+  });
+  return { mesh, botones };
 }
 const pantallaFinal = crearPantallaFinal();
 rig.add(pantallaFinal.mesh);
+const selectorMundos = crearSelectorMundos();
+rig.add(selectorMundos.mesh);
+function volverAlInicio() {
+  pantallaFinal.mesh.visible = false;
+  selectorMundos.mesh.visible = true;
+  hud.textContent = '🐝 Elige escenario';
+}
+function elegirMundo(indice) {
+  selectorMundos.mesh.visible = false;
+  resultados.length = 0;
+  mundoInicial = indice;
+  cargarMundo(indice);
+  sonido.zumbido(1.8, 12);
+  prepararVuelo('🐝 ' + mundo.nombre);
+}
 
 let mundoInicial = 0;
 document.querySelectorAll('[data-mundo]').forEach((botonMundo) => {
@@ -569,13 +758,22 @@ function elegirEnPantallaFinal(objeto) {
   objeto.getWorldQuaternion(_cuat);
   _direccion.set(0, 0, -1).applyQuaternion(_cuat);
   _rayo.set(_origen, _direccion);
-  const tocados = _rayo.intersectObjects(
-    [pantallaFinal.btnRepetir, pantallaFinal.btnContinuar], false);
-  if (tocados.length && tocados[0].object === pantallaFinal.btnRepetir) {
-    reiniciarPartida();
-  } else if (tocados.length) {
-    continuarMundo();
+  elegirConRayo();
+}
+function elegirConRayo() {
+  if (selectorMundos.mesh.visible) {
+    const tocados = _rayo.intersectObjects(selectorMundos.botones, false);
+    if (tocados.length) elegirMundo(tocados[0].object.userData.mundo);
+    return;
   }
+  const tocados = _rayo.intersectObjects(
+    [pantallaFinal.btnRepetir, pantallaFinal.btnInicio,
+      pantallaFinal.btnContinuar], false);
+  if (!tocados.length) return;
+  const boton = tocados[0].object;
+  if (boton === pantallaFinal.btnRepetir) reiniciarPartida();
+  else if (boton === pantallaFinal.btnInicio) volverAlInicio();
+  else continuarMundo();
 }
 
 // --- WebXR ---
@@ -633,13 +831,7 @@ window.addEventListener('pointerup', (ev) => {
       (ev.clientX / window.innerWidth) * 2 - 1,
       -(ev.clientY / window.innerHeight) * 2 + 1);
     _rayo.setFromCamera(ndc, camara);
-    const tocados = _rayo.intersectObjects(
-      [pantallaFinal.btnRepetir, pantallaFinal.btnContinuar], false);
-    if (tocados.length && tocados[0].object === pantallaFinal.btnRepetir) {
-      reiniciarPartida();
-    } else if (tocados.length) {
-      continuarMundo();
-    }
+    elegirConRayo();
   } else if (volando && !renderer.xr.isPresenting
       && performance.now() - clicT < 260
       && Math.hypot(ev.clientX - clicX, ev.clientY - clicY) < 7) {
@@ -730,10 +922,22 @@ renderer.setAnimationLoop(() => {
     rig.quaternion.copy(pose.cuaternion);
     if (dt > 0) velocidadVuelo.copy(pose.posicion).sub(posPrevia).divideScalar(dt);
     abeja.animar(dt, velocidad);
-    actualizarEstelas(dt, velocidad, camino.intensidadEn(uNuevo));
-    // Viñeta según intensidad de la maniobra.
+    // Turbo en tramos rectos de espera: estelas más presentes, leve
+    // viñeta dinámica, viento subiendo y (en escritorio) un punto de
+    // FOV; en VR el FOV lo manda el visor y basta la viñeta.
+    const turbo = vueltaTerminada ? 0 : camino.turboEn(uNuevo);
+    actualizarEstelas(dt, velocidad, camino.intensidadEn(uNuevo), turbo);
+    sonido.vientoTurbo(turbo);
+    if (!renderer.xr.isPresenting) {
+      const fovObjetivo = 72 + turbo * 7;
+      if (Math.abs(camara.fov - fovObjetivo) > 0.05) {
+        camara.fov += (fovObjetivo - camara.fov) * Math.min(1, dt * 2.5);
+        camara.updateProjectionMatrix();
+      }
+    }
+    // Viñeta según intensidad de la maniobra (+ un toque en turbo).
     const intensidad = camino.intensidadEn(uNuevo);
-    vinetaObjetivo = intensidad * 0.55;
+    vinetaObjetivo = intensidad * 0.55 + turbo * 0.16;
     sonido.actualizarMusica(hitoActual, intensidad);
     cartel.actualizar(dt);
   } else {
@@ -745,6 +949,7 @@ renderer.setAnimationLoop(() => {
   }
 
   vineta.material.opacity += (vinetaObjetivo - vineta.material.opacity) * Math.min(1, dt * 3.5);
+  actualizarEfectosLuz();
 
   if (!renderer.xr.isPresenting) {
     camara.rotation.order = 'YXZ';
